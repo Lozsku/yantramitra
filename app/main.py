@@ -36,6 +36,11 @@ def board():
     return FileResponse(os.path.join(STATIC, "board.html"))
 
 
+@app.get("/privacy")
+def privacy():
+    return FileResponse(os.path.join(STATIC, "privacy.html"))
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
