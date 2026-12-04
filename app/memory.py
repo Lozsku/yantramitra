@@ -101,6 +101,9 @@ def context_prompt(mem: dict, reason: str) -> str:
     if reason == "reconnect":
         how = ("The voice connection dropped and was restored. Do not greet again and do not repeat your last answer. "
                "Continue the same conversation.")
+    elif reason == "context":
+        how = (f"This technician spoke with you {mins} minutes ago. Use this context to answer their next message "
+               "directly. Do not greet or introduce yourself.")
     else:
         how = (f"This technician spoke with you {mins} minutes ago. Do not introduce yourself again. In one short "
                "sentence in their language, welcome them back and ask if they are still at the last machine, "

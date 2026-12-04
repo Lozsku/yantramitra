@@ -168,14 +168,17 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                         await send_event({"type": "ready", "model": config.LIVE_MODEL, "max_seconds": config.MAX_SESSION_SECONDS,
                                           "mode": mode, "user": user and {"name": user["name"], "picture": user["picture"]},
                                           "remembered": memory.has_context(mem)})
+                        # A session opened by a typed question must answer that question, not greet first.
+                        greet = hello.get("greet", True) is not False
                         if memory.has_context(mem):
                             await send_event({"type": "history", "lines": [l for l in mem["lines"] if l[0] != "tool"],
                                               "records": mem["records"], "asset": mem["asset"]})
-                            opener = memory.context_prompt(mem, "welcome_back")
+                            opener = memory.context_prompt(mem, "welcome_back" if greet else "context")
                         else:
-                            opener = GREETING
-                        await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=opener)]),
-                                                          turn_complete=True)
+                            opener = GREETING if greet else None
+                        if opener:
+                            await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=opener)]),
+                                                              turn_complete=greet)
                     else:
                         # Upstream dropped: carry the conversation and open drafts into the new session.
                         await session.send_client_content(

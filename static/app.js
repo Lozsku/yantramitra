@@ -174,7 +174,7 @@
 
   // ---------- session: stays open when the mic is muted ----------
   let readyResolve = null;
-  function ensureSession() {
+  function ensureSession(greet = true) {
     const mode = pttMode ? "ptt" : "vad";
     if (ws && ws.readyState <= 1 && sessionMode === mode) return readyPromise;
     if (ws) endSession();
@@ -182,7 +182,7 @@
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws`); ws.binaryType = "arraybuffer";
     readyPromise = new Promise((res) => { readyResolve = res; });
-    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", device: deviceId, id_token: idToken, mode }));
+    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", device: deviceId, id_token: idToken, mode, greet }));
     ws.onmessage = onMessage;
     ws.onclose = () => { readyResolve && readyResolve(); ws = null; sessionMode = null; sending = false; updateState("Session ended. Tap the mic to continue; I remember where we were."); };
     return readyPromise;
@@ -275,7 +275,7 @@
   $("typeForm").onsubmit = async (e) => {
     e.preventDefault(); const t = $("typeInput").value.trim(); if (!t) return;
     $("typeInput").value = "";
-    try { await ensureSession(); } catch (err) { updateState("Connection error: " + err.message); return; }
+    try { await ensureSession(false); } catch (err) { updateState("Connection error: " + err.message); return; }
     if (!ws || ws.readyState !== 1) { updateState("Could not connect. Please try again."); return; }
     if (isPlaying()) bargeIn("local");
     ws.send(JSON.stringify({ type: "text", text: t })); awaitingFirstAudio = true; lastVoiceAt = performance.now();

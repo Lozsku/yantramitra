@@ -431,3 +431,22 @@ def test_sign_in_needs_a_valid_google_token(monkeypatch):
     assert auth.verify("not-a-token") is None
     monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "")
     assert auth.verify("anything") is None
+
+
+def test_typed_first_question_is_answered_not_greeted(fresh_store, monkeypatch):
+    s1, s2 = ScriptSession(), ScriptSession()
+    client = _client_for([s1, s2])
+    _patch(monkeypatch, client)
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "device": "test-device-typed", "greet": False}))
+        _until(ws, "ready")
+        ws.send_text(json.dumps({"type": "text", "text": "Coal mill pump pressure low"}))
+        _until(ws, "turn_complete")
+    assert s1.client_content == ["Coal mill pump pressure low"]  # no greeting turn first
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "device": "test-device-typed", "greet": False}))
+        _until(ws, "ready")
+        ws.send_text(json.dumps({"type": "text", "text": "And the oil temperature?"}))
+        _until(ws, "turn_complete")
+    assert "Do not greet" in s2.client_content[0] and "Coal mill pump pressure low" in s2.client_content[0]
+    assert s2.client_content[1] == "And the oil temperature?"

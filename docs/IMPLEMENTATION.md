@@ -272,7 +272,7 @@ Details are in [COSTS.md](COSTS.md).
 
 ## 15. Testing
 
-**Offline tests** (`pytest -q`, 14 tests, no network needed):
+**Offline tests** (`pytest -q`, 15 tests, no network needed):
 
 * Asset lookup, including garbled names, and live readings.
 * Knowledge search finds the right troubleshooting section and past work orders.
@@ -301,7 +301,7 @@ Details are in [COSTS.md](COSTS.md).
 | Tool latency (maintenance API write + read-back) | about 120 to 220 ms |
 | Work orders created only after a spoken yes | enforced by code; same-turn confirms blocked in tests |
 | Records verified by read-back before the agent says "done" | every work order |
-| Offline tests | 14 of 14 passing |
+| Offline tests | 15 of 15 passing |
 
 What this shows against the reviewers' two asks:
 
