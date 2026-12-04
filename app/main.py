@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cmms, config, guard, plant
+from . import auth, cmms, config, guard, memory, plant
 from .live import run_session
 
 logging.basicConfig(level=logging.INFO)
@@ -54,6 +54,25 @@ def plant_overview():
 @app.get("/api/plant/{asset_id}")
 def plant_asset(asset_id: str):
     return plant.readings(asset_id)
+
+
+@app.get("/api/config")
+def client_config():
+    return {"google_client_id": config.GOOGLE_CLIENT_ID or None, "memory_hours": config.MEMORY_HOURS}
+
+
+class ForgetIn(BaseModel):
+    device: str = ""
+    id_token: str = ""
+
+
+@app.post("/api/memory/forget")
+def forget(body: ForgetIn):
+    """'New conversation': clear what the agent remembers for this person (or this browser)."""
+    user = auth.verify(body.id_token)
+    uid = user["uid"] if user else "d:" + body.device[:80]
+    memory.forget(uid)
+    return {"ok": True}
 
 
 class ChatIn(BaseModel):

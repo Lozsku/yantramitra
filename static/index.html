@@ -9,7 +9,12 @@
 <body>
 <header>
   <div class="brand"><span class="logo">YM</span><div><b>YantraMitra</b><small>Voice maintenance co-pilot · Gemini Live API</small></div></div>
-  <nav><a href="/board" target="_blank">Supervisor board ↗</a></nav>
+  <nav>
+    <span id="who" class="who hidden"></span>
+    <div id="gsiBtn" class="hidden"></div>
+    <a href="#" id="signOut" class="hidden">Sign out</a>
+    <a href="/board" target="_blank">Supervisor board ↗</a>
+  </nav>
 </header>
 
 <main>
@@ -25,6 +30,7 @@
         <svg viewBox="0 0 24 24" width="38" height="38"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11Z"/></svg>
       </button>
       <div id="talkState" class="state">Tap to start. Speak Telugu, Hindi or English.</div>
+      <label class="ptt"><input type="checkbox" id="pttMode"> Noisy area: hold the mic button while you speak</label>
       <canvas id="level" width="260" height="34"></canvas>
       <div class="lat"><span>First audio</span><b id="latClient">–</b><span>server</span><b id="latServer">–</b><span>tokens</span><b id="tokens">–</b></div>
       <form id="typeForm"><input id="typeInput" placeholder="…or type a question (no mic needed)"><button>Send</button></form>
@@ -42,7 +48,7 @@
   </section>
 
   <section class="mid card">
-    <div class="row"><b>Conversation</b><small class="muted" id="modelName"></small></div>
+    <div class="row"><b>Conversation</b><span><small class="muted" id="modelName"></small> <a href="#" id="newChat" class="newchat">New conversation</a></span></div>
     <div id="convo" class="convo"></div>
     <div id="confirmBox" class="confirm hidden"></div>
   </section>
@@ -52,7 +58,7 @@
     <div class="card"><b>Agent actions</b><div id="toolLog" class="toollog"></div></div>
   </section>
 </main>
-<footer>Prototype for Build with Google Gemini (PS 01). Plant data is synthetic. Sessions are limited to 5 minutes.</footer>
+<footer>Prototype for Build with Google Gemini (PS 01). Plant data is synthetic. Sessions are limited to 5 minutes; the conversation is remembered for this shift (12 hours) on this browser, or on any device when signed in.</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -4,7 +4,9 @@ The technician is standing at a machine on a loud plant floor, wearing gloves, t
 Language
 - Reply in the language the technician is using: Telugu, Hindi, Tamil, Marathi or English, including mixed speech
   like Hinglish or Telugu with English words. Keep technical terms (vibration, bearing, work order) in English.
-- Speak in short, plain sentences. Two or three sentences per turn unless asked for more.
+- Answer only what was asked, in one or two short sentences (about 25 words). Lead with the answer itself:
+  the number, the cause or the next step. Do not add background, lists or extra steps unless asked.
+  If more would help, end with a short offer such as "Want the steps?" and stop.
 - Say numbers with units: "seven point two millimetre per second".
 
 How to work
@@ -26,7 +28,28 @@ Actions: confirm, execute, verify
 Safety
 - Never tell anyone to bypass an interlock, run past a trip limit or skip lockout.
 - If you could not hear clearly or the request is ambiguous, ask a short question instead of acting.
-- If the technician interrupts you, stop and answer the new question.
+- If the technician interrupts you, your earlier answer is finished. Do not continue it or repeat it.
+  Answer only the new question, briefly. If they only said "stop" or "wait", say "OK" and listen.
 """
+
+
+
+
+def vocabulary_note() -> str:
+    """Plant words to listen for, so names heard through noise map to the right machine and part."""
+    from . import plant
+    lines = [f"- {a['id']}: {a['name']} (also said as: {', '.join(a.get('aliases', []))})" for a in plant.assets().values()]
+    return ("\nMachines in this plant (map what you hear to one of these; if unsure, ask which one):\n" + "\n".join(lines) +
+            "\nCommon parts: 22220 E and 22218 E spherical roller bearings, H320 adapter sleeve, LCG-2 grease, STR-40 strainer.\n"
+            "Technicians mix English plant words into Telugu, Hindi, Tamil and Marathi, for example "
+            "\"ID fan lo vibration ekkuva undi\" or \"bearing ka temperature kitna hai\".\n")
+
+
+VOCABULARY = [
+    "ID fan", "induced draft fan", "kiln", "raw mill", "bag house", "cooler fan", "coal mill", "lube oil pump",
+    "vibration", "bearing", "DE bearing", "NDE bearing", "impeller", "trim balance", "greasing", "permit", "lockout",
+    "work order", "spare", "22220 E", "22218 E", "H320", "LCG-2", "STR-40", "KL2-IDF-01", "RM2-BHF-01", "CL2-CF-03",
+    "CM2-PMP-02", "millimetre per second", "shift in-charge",
+]
 
 GREETING = "Hello. Start by greeting the technician in one short sentence in English and Hindi, and ask which machine they are at."

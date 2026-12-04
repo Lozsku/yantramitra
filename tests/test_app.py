@@ -281,3 +281,153 @@ def test_dropped_live_connection_resumes_with_context(fresh_store, monkeypatch):
     second = Client.used[1]
     assert "Kiln ID fan vibration high" in second.client_content[0]
     assert second.client_content[1] == "Permit pampinchu"
+
+
+class ScriptSession:
+    """Answers every typed turn with a long spoken reply sent in several audio chunks."""
+
+    def __init__(self):
+        self.client_content = []
+        self.realtime = []
+        self._q = asyncio.Queue()
+
+    async def send_client_content(self, turns=None, turn_complete=True):
+        self.client_content.append(turns.parts[0].text)
+        if not turn_complete:
+            return
+        for i in range(4):
+            await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(
+                model_turn=types.Content(parts=[types.Part(inline_data=types.Blob(data=b"\x00\x01" * 24000, mime_type="audio/pcm"))]),
+                output_transcription=types.Transcription(text=f"Part {i} of a long answer. "))))
+        await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(turn_complete=True)))
+
+    async def send_realtime_input(self, **kw):
+        self.realtime.append(kw)
+
+    async def send_tool_response(self, function_responses=None):
+        pass
+
+    async def receive(self):
+        while True:
+            m = await self._q.get()
+            yield m
+            if m.server_content and m.server_content.turn_complete:
+                return
+
+
+def _client_for(sessions):
+    class Client:
+        used = []
+
+        class aio:
+            class live:
+                @staticmethod
+                def connect(model, config):
+                    s = sessions.pop(0)
+                    Client.used.append((s, config))
+
+                    class _Ctx:
+                        async def __aenter__(self_inner):
+                            return s
+
+                        async def __aexit__(self_inner, *a):
+                            return False
+                    return _Ctx()
+    return Client
+
+
+def _patch(monkeypatch, client):
+    orig = live.run_session
+
+    async def patched(ws, ip, client_factory=None):
+        return await orig(ws, ip, client_factory=lambda: client)
+    monkeypatch.setattr("app.main.run_session", patched)
+
+
+def _until(ws, kind):
+    seen = []
+    while True:
+        m = ws.receive()
+        if m.get("bytes"):
+            seen.append("audio")
+            continue
+        ev = json.loads(m["text"])
+        seen.append(ev["type"])
+        if ev["type"] == kind:
+            return ev, seen
+
+
+def test_memory_survives_a_new_session(fresh_store, monkeypatch):
+    client = _client_for([ScriptSession(), ScriptSession()])
+    _patch(monkeypatch, client)
+    hello = json.dumps({"type": "hello", "device": "test-device-123", "mode": "vad"})
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(hello)
+        _until(ws, "turn_complete")  # greeting
+        ws.send_text(json.dumps({"type": "text", "text": "Kiln ID fan vibration high"}))
+        _until(ws, "turn_complete")
+    # mic switched off, session closed; a new session on the same browser remembers
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(hello)
+        ready, _ = _until(ws, "ready")
+        assert ready["remembered"] is True
+        hist, _ = _until(ws, "history")
+        assert any("Kiln ID fan vibration high" in t for _, t in hist["lines"])
+    opener = client.used[1][0].client_content[0]
+    assert "spoke with you" in opener and "Kiln ID fan vibration high" in opener
+    # "New conversation" clears it
+    fresh_store.post("/api/memory/forget", json={"device": "test-device-123"})
+    from app import memory
+    assert not memory.has_context(memory.load("d:test-device-123"))
+
+
+def test_barge_in_tells_gemini_what_was_heard(fresh_store, monkeypatch):
+    s = ScriptSession()
+    client = _client_for([s])
+    _patch(monkeypatch, client)
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "device": "test-device-456"}))
+        _until(ws, "turn_complete")
+        ws.send_text(json.dumps({"type": "text", "text": "What is wrong with the fan?"}))
+        _until(ws, "turn_complete")
+        # 4 chunks of 1 s were sent; the technician heard 1 s and cut in
+        ws.send_text(json.dumps({"type": "barge_in", "heard_s": 1.0, "total_s": 4.0}))
+        ws.send_text(json.dumps({"type": "text", "text": "Just the temperature"}))
+        _until(ws, "turn_complete")
+    note = [c for c in s.client_content if "interrupted your last answer" in c]
+    assert note, s.client_content
+    assert "Part 0" in note[0] and "Part 3" not in note[0]
+
+
+def test_push_to_talk_config_and_signals(fresh_store, monkeypatch):
+    cfg = live.build_config("ptt")
+    assert cfg.realtime_input_config.automatic_activity_detection.disabled is True
+    s = ScriptSession()
+    client = _client_for([s])
+    _patch(monkeypatch, client)
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "device": "test-device-789", "mode": "ptt"}))
+        _until(ws, "turn_complete")
+        ws.send_text(json.dumps({"type": "ptt", "on": True}))
+        ws.send_bytes(b"\x00\x00" * 320)
+        ws.send_text(json.dumps({"type": "ptt", "on": False}))
+        ws.send_text(json.dumps({"type": "text", "text": "ok"}))
+        _until(ws, "turn_complete")
+    keys = [list(k.keys())[0] for k in s.realtime]
+    assert keys[:3] == ["activity_start", "audio", "activity_end"]
+    assert client.used[0][1].realtime_input_config.automatic_activity_detection.disabled is True
+
+
+def test_speech_hints_in_config():
+    cfg = live.build_config("vad", asr_hints=True)
+    assert "te-IN" in cfg.input_audio_transcription.language_codes
+    assert "22220 E" in cfg.input_audio_transcription.custom_vocabulary
+    assert "RM2-BHF-01" in cfg.system_instruction.parts[0].text
+
+
+def test_sign_in_needs_a_valid_google_token(monkeypatch):
+    from app import auth
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "x.apps.googleusercontent.com")
+    assert auth.verify("not-a-token") is None
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "")
+    assert auth.verify("anything") is None

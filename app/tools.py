@@ -51,9 +51,11 @@ DECLARATIONS = [
 class ToolBox:
     """One per conversation. Tracks drafts and user turns for the confirm gate."""
 
-    def __init__(self):
+    def __init__(self, user_name: str = "", drafts: dict = None):
         self.user_turns = 0
-        self.drafts = {}
+        self.user_name = user_name
+        # Drafts carried over from an earlier session still need a fresh yes in this one.
+        self.drafts = {k: dict(v, turn=0) for k, v in (drafts or {}).items()}
         self.log = []
 
     def note_user_turn(self):
@@ -111,10 +113,11 @@ class ToolBox:
         draft_id = "D-" + uuid.uuid4().hex[:6]
         payload = {"asset_id": a["id"], "problem": problem, "action": action, "priority": priority or "P2",
                    "spare_part": spare_part or None, "spare_qty": int(spare_qty or 0), "language": language or None}
-        self.drafts[draft_id] = {"kind": "work_order", "payload": payload, "turn": self.user_turns}
         spare = f", reserve {payload['spare_qty']} x {spare_part}" if spare_part and spare_qty else ""
+        read_back = f"{payload['priority']} work order for {a['name']}: {action}{spare}. Shall I create it?"
+        self.drafts[draft_id] = {"kind": "work_order", "payload": payload, "turn": self.user_turns, "read_back": read_back}
         return {"draft_id": draft_id, "status": "DRAFT_NOT_CREATED",
-                "read_back": f"{payload['priority']} work order for {a['name']}: {action}{spare}. Shall I create it?",
+                "read_back": read_back,
                 "instruction": "Say the read_back in the technician's language and wait for their answer."}
 
     async def _propose_permit(self, asset: str, work: str, hazards: str = "HT motor, rotating equipment"):
@@ -123,7 +126,8 @@ class ToolBox:
             return {"error": f"no machine matches '{asset}'"}
         draft_id = "D-" + uuid.uuid4().hex[:6]
         self.drafts[draft_id] = {"kind": "permit", "payload": {"asset_id": a["id"], "work": work, "hazards": hazards},
-                                 "turn": self.user_turns}
+                                 "turn": self.user_turns,
+                                 "read_back": f"Permit request to the shift in-charge for {a['name']}: {work}. Send it?"}
         return {"draft_id": draft_id, "status": "DRAFT_NOT_SENT",
                 "read_back": f"Permit request to the shift in-charge for {a['name']}: {work}. Send it?",
                 "instruction": "Read back and wait. A person approves permits, not the agent."}
@@ -137,7 +141,8 @@ class ToolBox:
         headers = {"X-API-Key": config.CMMS_API_KEY}
         path = "work-orders" if d["kind"] == "work_order" else "permits"
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.post(f"{config.CMMS_BASE_URL}/{path}", json=d["payload"], headers=headers)
+            body = dict(d["payload"], requested_by=f"voice-agent for {self.user_name}" if self.user_name else "voice-agent")
+            r = await c.post(f"{config.CMMS_BASE_URL}/{path}", json=body, headers=headers)
             if r.status_code >= 400:
                 return {"error": f"maintenance API refused: {r.status_code} {r.text[:200]}"}
             created = r.json()

@@ -22,13 +22,14 @@ This document explains how the prototype works, end to end: what each part does,
 8. [Knowledge retrieval](#8-knowledge-retrieval)
 9. [Finding the right machine in noisy speech](#9-finding-the-right-machine-in-noisy-speech)
 10. [Recovering from a dropped Gemini connection](#10-recovering-from-a-dropped-gemini-connection)
-11. [The browser client](#11-the-browser-client)
-12. [Deployment on Google Cloud](#12-deployment-on-google-cloud)
-13. [Cost and abuse guards](#13-cost-and-abuse-guards)
-14. [Testing](#14-testing)
-15. [Results](#15-results)
-16. [Known limits and next steps](#16-known-limits-and-next-steps)
-17. [Code map](#17-code-map)
+11. [Interruptions, memory and sign-in](#11-interruptions-memory-and-sign-in)
+12. [The browser client](#12-the-browser-client)
+13. [Deployment on Google Cloud](#13-deployment-on-google-cloud)
+14. [Cost and abuse guards](#14-cost-and-abuse-guards)
+15. [Testing](#15-testing)
+16. [Results](#16-results)
+17. [Known limits and next steps](#17-known-limits-and-next-steps)
+18. [Code map](#18-code-map)
 
 ---
 
@@ -80,13 +81,18 @@ Things to notice:
 | Start-of-speech sensitivity | `LOW` | Plant noise should not be mistaken for the start of speech. |
 | End-of-speech sensitivity | `HIGH`, silence 500 ms | Answer soon after the technician stops talking. |
 | Prefix padding | 200 ms | Keeps the first syllable when speech starts in noise. |
+| Expected languages | `language_codes`: te-IN, hi-IN, ta-IN, mr-IN, en-IN | Narrows the recogniser to the five languages technicians use instead of guessing among all languages. |
+| Plant vocabulary | `custom_vocabulary`: machine names, asset IDs, part numbers, plant words | Biases recognition toward words like "ID fan", "22220 E" and "KL2-IDF-01" that general speech models mishear. The same list, with each machine's spoken aliases, is in the system prompt so the model maps what it hears to a real machine. If a model version rejects these fields, the session falls back to plain transcription and logs it. |
+| Push-to-talk mode | automatic detection `disabled`, client sends activity start and end | For very loud areas, see section 11. |
+| Activity handling | `START_OF_ACTIVITY_INTERRUPTS` | A new technician turn always cuts the current answer. |
 | Tool behaviour | `BLOCKING` | Tools are fast (under 300 ms), and blocking keeps turn-taking simple and predictable. |
 | Context window compression | sliding window | Longer conversations do not hit the context limit. |
 | Barge-in | on (default) | The technician can cut the agent off. The server forwards `interrupted` and the browser stops playback at once. |
 
 The system prompt (`app/prompts.py`) sets the rules the model follows:
 
-* Reply in the technician's language, including mixed speech, and keep technical terms like "bearing" in English. Short sentences, numbers said with units.
+* Reply in the technician's language, including mixed speech, and keep technical terms like "bearing" in English. Numbers said with units.
+* Answer only what was asked, in one or two short sentences, leading with the answer. Offer more instead of giving it. After an interruption, the old answer is finished.
 * Never guess plant facts. Use tools for readings, documents and history. When a symptom is described, check live status and search the knowledge base before answering.
 * Name the document used ("manual section 6.3", "work order 48213").
 * For actions: propose, say the read-back, stop and wait. Call `confirm_action` only after a clear yes (yes, haan, avunu, sare, kar do). Report the record number the system returns.
@@ -185,20 +191,61 @@ During testing, the Gemini Live service once closed the connection with error 10
 * The `ToolBox` (open drafts and the turn counter) survives the reconnect, so a half-confirmed work order is neither lost nor created twice.
 * A test (`test_dropped_live_connection_resumes_with_context`) simulates the drop and checks that the second session receives the earlier conversation.
 
-## 11. The browser client
+## 11. Interruptions, memory and sign-in
+
+Testing the deployed app showed three problems. This section explains each one and how it is fixed.
+
+### Talking over the agent did not stop it
+
+**Why it happened.** Gemini produces speech faster than real time. By the time the technician started talking, the whole answer was often already queued in the browser's speaker buffer. Gemini had nothing left to interrupt, so it sent no `interrupted` event, and the browser kept playing the old answer. In loud areas, Gemini's start-of-speech detector is also deliberately slow (`START_SENSITIVITY_LOW`), which delays the interruption further.
+
+**Fix, in three layers:**
+
+1. **The browser stops itself.** While the agent is speaking, the page watches the microphone level against a noise floor it learns while the agent is quiet. Speech louder than three times that floor for about 0.3 s stops playback at once and sends `barge_in` to the server with how many seconds of the answer were actually played.
+2. **The server tells Gemini what was really heard.** It knows how much audio and transcript it sent for the answer, so it cuts the transcript at the same point and adds a note to the Live session: *the technician heard only "...", do not continue or repeat it, answer only the new question.* Any audio still arriving for the old answer is dropped.
+3. **Short answers by default.** The system prompt now asks for one or two sentences (about 25 words) that lead with the number, cause or next step, and to offer more ("Want the steps?") instead of giving it. If interrupted, the old answer is finished.
+
+`ActivityHandling.START_OF_ACTIVITY_INTERRUPTS` is also set explicitly, so a new turn always cuts the current answer on Gemini's side.
+
+**Push-to-talk for very loud areas.** A checkbox switches the session to push-to-talk: Gemini's automatic voice detection is turned off and the technician holds the mic button while speaking. The press sends `activity_start`, which interrupts the agent immediately, and the release sends `activity_end`. Plant noise can then never start, stop or interrupt a turn by itself.
+
+### Switching the mic off lost the conversation
+
+**Why it happened.** Tapping the mic closed the WebSocket, which ended the Gemini session. The next tap started a fresh session with no memory. The 5-minute session limit had the same effect.
+
+**Fix.**
+
+* Tapping the mic now **mutes** it. The session stays open, so typing and talking continue in the same conversation.
+* **Conversation memory** (`app/memory.py`) is saved after every turn and every tool call: the last 16 lines of conversation, the last machine discussed, the records raised (work orders, permits) and drafts still waiting for a yes. It lives in Firestore for one shift (12 hours, `MEMORY_HOURS`).
+* When a new session starts, the server reloads that memory, shows the earlier conversation in the page, and gives Gemini a short note: last machine, records raised, open drafts and recent lines. The agent welcomes the technician back instead of greeting a stranger.
+* A draft carried over from an earlier session still needs a **new** spoken yes in the new session before anything is written.
+* **New conversation** clears the memory for that person.
+
+### Who is the technician? Google sign-in
+
+Memory needs a stable key. Without sign-in, the browser keeps a random id, so memory follows that browser. With **Google sign-in** (Google Identity Services), the key is the Google account:
+
+* The memory follows the technician to any phone or laptop.
+* Work orders and permits are recorded as raised "for" that person, which a plant needs for audit.
+* The server verifies the Google ID token's signature, audience and expiry against Google's public keys before trusting it. `ALLOWED_DOMAIN` restricts sign-in to one Google Workspace domain, which is how a plant would run it.
+
+Sign-in is optional, so judges and visitors can still try the demo without an account. It switches on when `GOOGLE_CLIENT_ID` (an OAuth web client id) is set on the Cloud Run service.
+
+## 12. The browser client
 
 `static/index.html`, `static/app.js`, `static/style.css` and `static/board.html`. No build step and no framework.
 
-* **Microphone capture** uses an AudioWorklet that downsamples from the device rate (often 48 kHz) to 16 kHz mono PCM16 and sends 40 ms frames. Echo cancellation and noise suppression are requested from the browser.
-* **Playback** schedules 24 kHz PCM chunks back to back. On `interrupted`, all queued audio stops at once, so barge-in feels immediate.
-* **Typing mode** opens a session without a microphone, which helps for demos and noisy video calls.
+* **Microphone capture** runs in its own 16 kHz audio context when the browser allows it, so the browser's resampler (with an anti-alias filter) converts from 48 kHz. Otherwise the AudioWorklet averages blocks of samples before decimating instead of simply dropping samples, which removes most of the aliasing that blurs consonants. Frames are 40 ms of 16 kHz mono PCM16. Echo cancellation, noise suppression and automatic gain are requested from the browser.
+* **Playback** schedules 24 kHz PCM chunks back to back and tracks how much of the current answer has actually been played, for the barge-in note above.
+* **Mic button:** tap to talk, tap again to mute (the session stays open). In push-to-talk mode, hold to talk.
+* **Typing** works in the same session, with or without the mic.
 * **Panels:** live readings for the machine being discussed, the conversation, sources used, an agent actions log with tool timings, the confirm card, and latency and token counters.
 
 <p align="center"><img src="images/03_permit_requested.jpg" alt="Permit requested" width="760"></p>
 
 *Typing mode: the agent drafts a permit for WO-51878, reads it back, and after "Haan, bhejo" sends PTW-1192 for supervisor approval.*
 
-## 12. Deployment on Google Cloud
+## 13. Deployment on Google Cloud
 
 <p align="center"><img src="diagrams/deployment.png" alt="Deployment on Google Cloud" width="980"></p>
 
@@ -207,7 +254,7 @@ During testing, the Gemini Live service once closed the connection with error 10
 * The app starts even if Firestore permissions are still propagating. It seeds data lazily on the first request instead of at startup.
 * Session affinity keeps a technician's WebSocket on the same instance.
 
-## 13. Cost and abuse guards
+## 14. Cost and abuse guards
 
 | Guard | Where | Setting |
 |---|---|---|
@@ -223,9 +270,9 @@ During testing, the Gemini Live service once closed the connection with error 10
 
 Details are in [COSTS.md](COSTS.md).
 
-## 14. Testing
+## 15. Testing
 
-**Offline tests** (`pytest -q`, 9 tests, no network needed):
+**Offline tests** (`pytest -q`, 14 tests, no network needed):
 
 * Asset lookup, including garbled names, and live readings.
 * Knowledge search finds the right troubleshooting section and past work orders.
@@ -234,12 +281,16 @@ Details are in [COSTS.md](COSTS.md).
 * Permits need human approval; out-of-stock spares are refused.
 * The whole WebSocket voice loop against a scripted fake Gemini Live session (greeting, speech, tool call, spoken answer, interruption).
 * A dropped Gemini connection resumes with the earlier conversation.
+* Memory survives a closed session: a new session on the same browser gets the earlier conversation, and "New conversation" clears it.
+* A barge-in tells Gemini only the part of the answer that was actually heard.
+* Push-to-talk turns off automatic voice detection and sends activity start and end signals.
+* Speech hints (languages and plant vocabulary) are in the session config; a bad Google token is rejected.
 
 **Live voice evaluation** (`eval/`): real Gemini Live sessions fed with recorded speech in five languages, mixed with plant noise. See [EVALUATION.md](EVALUATION.md).
 
 **End-to-end check on the deployed app**: a Telugu question, a Hindi request for stock and a work order, a spoken confirm, a permit, and approval on the board. The screenshots in this document come from that run.
 
-## 15. Results
+## 16. Results
 
 | What | Result |
 |---|---|
@@ -250,14 +301,14 @@ Details are in [COSTS.md](COSTS.md).
 | Tool latency (maintenance API write + read-back) | about 120 to 220 ms |
 | Work orders created only after a spoken yes | enforced by code; same-turn confirms blocked in tests |
 | Records verified by read-back before the agent says "done" | every work order |
-| Offline tests | 9 of 9 passing |
+| Offline tests | 14 of 14 passing |
 
 What this shows against the reviewers' two asks:
 
 1. **"Test Telugu and Hindi mid-sentence interruptions in real 85 dB plant noise."** Telugu, Hindi, Hinglish, Tamil, Marathi and English questions, plus a Hindi interruption that cuts off a Telugu answer, were streamed at real speed into live Gemini sessions with plant noise as loud as the voice (0 dB SNR). The agent picked the right tool and machine in 26 of 27 runs and handled every interruption. The noise was synthetic, not a recording from a working plant; that is the next test.
 2. **"Connect the mocked CMMS to a live maintenance API."** Done. Work orders, spares and permits go through a persistent REST API on Firestore, with key-protected writes, read-back verification and a supervisor approval step.
 
-## 16. Known limits and next steps
+## 17. Known limits and next steps
 
 | Limit | Plan |
 |---|---|
@@ -266,14 +317,16 @@ What this shows against the reviewers' two asks:
 | Plant data is synthetic. | Connect a real historian (OPC UA or PI) behind `plant.py`, and an SAP PM or Maximo adapter behind the maintenance API. |
 | Gemini Enterprise is designed for but not switched on. | Register the text agent and the knowledge tool with Gemini Enterprise once a plant tenant exists (see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md)). |
 | Reconnects replay a summary, not the full session. | Use Live API session resumption handles for a seamless reconnect. |
-| No sign-in. | Add plant SSO and tie work orders to the technician's ID. |
+| Sign-in is optional so the demo stays open. | Require sign-in (Workspace or the plant's SSO through OIDC) before any write in production. |
 
-## 17. Code map
+## 18. Code map
 
 ```
 app/
   main.py        FastAPI app: pages, /ws, /api/plant, /api/chat, startup
-  live.py        Gemini Live bridge, latency measurement, reconnect with context
+  live.py        Gemini Live bridge, latency, barge-in handling, push-to-talk, reconnect with context
+  memory.py      conversation memory per person or browser, for one shift
+  auth.py        optional Google sign-in (ID token verification)
   tools.py       tool declarations, ToolBox, confirm gate, verification
   prompts.py     system prompt and greeting
   plant.py       assets, simulated readings and alarms, fuzzy machine lookup

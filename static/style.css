@@ -42,3 +42,13 @@ main{display:grid;grid-template-columns:320px 1fr 320px;gap:14px;padding:14px;ma
 footer{text-align:center;color:var(--grey);font-size:12px;padding:10px}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
 th{background:var(--tint)}button.approve{background:var(--green);color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer}
+
+nav{display:flex;gap:14px;align-items:center}
+.hidden{display:none!important}
+.who{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--grey)}.who img{width:24px;height:24px;border-radius:50%}
+.ptt{display:flex;gap:6px;align-items:center;justify-content:center;font-size:12px;color:var(--grey);margin:6px 0}
+.mic.muted{background:#9AA3B8;animation:none}
+.mic.holding{background:var(--coral);transform:scale(1.06)}
+.newchat{font-size:12px;margin-left:8px}
+.msg.earlier{opacity:.6}
+.msg.sep{align-self:center;font-size:11px;color:var(--grey);background:none}

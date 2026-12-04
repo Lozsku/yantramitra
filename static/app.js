@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const talkBtn = $("talkBtn"), state = $("talkState"), convo = $("convo");
-  let ws = null, ctx = null, micStream = null, workletNode = null, live = false;
+  let ws = null, micStream = null, workletNode = null;
   let playHead = 0, playing = [], agentTurnOpen = false, userBubble = null, agentBubble = null;
   let lastVoiceAt = 0, awaitingFirstAudio = false, levelVal = 0, pendingText = null;
 
@@ -64,60 +64,145 @@
     return JSON.stringify(r).slice(0, 140);
   }
 
+  // ---------- identity: Google sign-in when configured, otherwise a random id kept by this browser ----------
+  let idToken = null, deviceId = null;
+  try { deviceId = localStorage.getItem("ym_device"); if (!deviceId) { deviceId = crypto.randomUUID(); localStorage.setItem("ym_device", deviceId); } }
+  catch (e) { deviceId = crypto.randomUUID(); }
+  try { idToken = sessionStorage.getItem("ym_idt"); } catch (e) {}
+  function showUser(u) {
+    const w = $("who");
+    if (u) { w.innerHTML = (u.picture ? `<img src="${esc(u.picture)}" alt="">` : "") + esc(u.name); w.classList.remove("hidden"); $("signOut").classList.remove("hidden"); $("gsiBtn").classList.add("hidden"); }
+    else { w.classList.add("hidden"); $("signOut").classList.add("hidden"); if (window.google && google.accounts) $("gsiBtn").classList.remove("hidden"); }
+  }
+  fetch("/api/config").then((r) => r.json()).then((c) => {
+    if (!c.google_client_id) return;
+    const sc = document.createElement("script"); sc.src = "https://accounts.google.com/gsi/client"; sc.async = true;
+    sc.onload = () => {
+      google.accounts.id.initialize({ client_id: c.google_client_id, callback: (resp) => {
+        idToken = resp.credential; try { sessionStorage.setItem("ym_idt", idToken); } catch (e) {}
+        endSession(); sys("Signed in. Your conversation now follows you to any device.");
+        const p = JSON.parse(atob(idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); showUser({ name: p.name, picture: p.picture });
+      } });
+      google.accounts.id.renderButton($("gsiBtn"), { type: "standard", size: "medium", text: "signin_with" });
+      if (!idToken) $("gsiBtn").classList.remove("hidden");
+    };
+    document.head.appendChild(sc);
+  }).catch(() => {});
+  $("signOut").onclick = (e) => { e.preventDefault(); idToken = null; try { sessionStorage.removeItem("ym_idt"); } catch (er) {} endSession(); showUser(null); sys("Signed out."); };
+  $("newChat").onclick = async (e) => {
+    e.preventDefault(); endSession();
+    await fetch("/api/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: deviceId, id_token: idToken }) }).catch(() => {});
+    convo.innerHTML = ""; $("confirmBox").className = "confirm hidden"; $("toolLog").innerHTML = ""; sys("New conversation. Earlier context cleared.");
+  };
+
   // ---------- audio out (24 kHz PCM16) ----------
+  let outCtx = null, answerStart = 0, answerQueued = 0;
+  function ensureOut() { if (!outCtx) outCtx = new (window.AudioContext || window.webkitAudioContext)(); if (outCtx.state === "suspended") outCtx.resume(); }
   function playPcm(buf) {
-    if (!ctx) return;
+    ensureOut();
     const i16 = new Int16Array(buf), f32 = new Float32Array(i16.length);
     for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
-    const ab = ctx.createBuffer(1, f32.length, 24000); ab.copyToChannel(f32, 0);
-    const src = ctx.createBufferSource(); src.buffer = ab; src.connect(ctx.destination);
-    const t = Math.max(ctx.currentTime + 0.03, playHead); src.start(t); playHead = t + ab.duration;
+    const ab = outCtx.createBuffer(1, f32.length, 24000); ab.copyToChannel(f32, 0);
+    const src = outCtx.createBufferSource(); src.buffer = ab; src.connect(outCtx.destination);
+    const t = Math.max(outCtx.currentTime + 0.03, playHead);
+    if (!playing.length) { answerStart = t; answerQueued = 0; }
+    src.start(t); playHead = t + ab.duration; answerQueued += ab.duration;
     playing.push(src); src.onended = () => { playing = playing.filter((s) => s !== src); };
   }
+  function isPlaying() { return playing.length > 0; }
+  function heardSeconds() { return outCtx ? Math.max(0, Math.min(answerQueued, outCtx.currentTime - answerStart)) : 0; }
   function stopPlayback() { playing.forEach((s) => { try { s.stop(); } catch (e) {} }); playing = []; playHead = 0; }
 
-  // ---------- audio in ----------
-  const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.buf=[];this.ratio=sampleRate/16000;this.acc=0}
-  process(inputs){const ch=inputs[0][0];if(!ch)return true;let sum=0;
-  for(let i=0;i<ch.length;i++){sum+=ch[i]*ch[i];this.acc+=1;if(this.acc>=this.ratio){this.acc-=this.ratio;const s=Math.max(-1,Math.min(1,ch[i]));this.buf.push(s<0?s*0x8000:s*0x7fff)}}
-  if(this.buf.length>=640){const out=new Int16Array(this.buf.splice(0,this.buf.length));this.port.postMessage({pcm:out.buffer,rms:Math.sqrt(sum/ch.length)},[out.buffer])}else{this.port.postMessage({rms:Math.sqrt(sum/ch.length)})}
+  // Cut the agent off the moment the technician talks over it. Gemini also detects this, but by then
+  // the whole answer may already be queued in the browser, so the browser has to stop it itself.
+  let floor = 0.01, loudSince = 0, quietSince = 0, dropAudio = false;
+  function bargeIn(source) {
+    if (!isPlaying() && source === "local") return;
+    const heard = heardSeconds();
+    stopPlayback(); dropAudio = true;
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "barge_in", heard_s: heard, total_s: answerQueued }));
+    bubble("interrupt", "⏸ interrupted, listening"); agentBubble = null; agentTurnOpen = false;
+  }
+  function onLevel(rms) {
+    levelVal = rms;
+    const now = performance.now();
+    if (!isPlaying()) { floor = 0.95 * floor + 0.05 * Math.min(rms, 0.2); loudSince = 0; }
+    const thr = Math.max(0.045, floor * 3);
+    if (rms > thr) { lastVoiceAt = now; awaitingFirstAudio = true; quietSince = 0; if (!loudSince) loudSince = now; }
+    else if (!quietSince) quietSince = now;
+    if (quietSince && now - quietSince > 150) loudSince = 0;
+    if (pttMode) return;  // in push-to-talk the press itself interrupts
+    if (isPlaying() && loudSince && now - loudSince > 280) { loudSince = 0; bargeIn("local"); }
+  }
+
+  // ---------- audio in: 16 kHz PCM16 ----------
+  // The capture context runs at 16 kHz when the browser allows it, so the browser's own resampler
+  // (with a proper anti-alias filter) does the conversion. Otherwise the worklet averages blocks of
+  // samples before decimating, which removes most of the aliasing that plain sample-dropping adds.
+  const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.buf=[];this.ratio=sampleRate/16000;this.acc=0;this.sum=0;this.n=0}
+  process(inputs){const ch=inputs[0][0];if(!ch)return true;let e=0;
+  for(let i=0;i<ch.length;i++){const x=ch[i];e+=x*x;this.sum+=x;this.n++;this.acc+=1;if(this.acc>=this.ratio){this.acc-=this.ratio;let s=this.sum/this.n;this.sum=0;this.n=0;s=Math.max(-1,Math.min(1,s));this.buf.push(s<0?s*0x8000:s*0x7fff)}}
+  const rms=Math.sqrt(e/ch.length);
+  if(this.buf.length>=640){const out=new Int16Array(this.buf.splice(0,this.buf.length));this.port.postMessage({pcm:out.buffer,rms},[out.buffer])}else{this.port.postMessage({rms})}
   return true}}registerProcessor('cap',Cap);`;
 
-  function openSocket() {
+  let capCtx = null, sending = false, pttMode = false, pttHeld = false, sessionMode = null;
+  try { pttMode = localStorage.getItem("ym_ptt") === "1"; } catch (e) {}
+  $("pttMode").checked = pttMode;
+  $("pttMode").onchange = () => { pttMode = $("pttMode").checked; try { localStorage.setItem("ym_ptt", pttMode ? "1" : "0"); } catch (e) {} endSession(); stopMic(); updateState(); };
+
+  async function startMic() {
+    if (micStream) return;
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    try { capCtx = new AudioContext({ sampleRate: 16000 }); const t = capCtx.createMediaStreamSource(micStream); t.disconnect(); }
+    catch (e) { try { capCtx && capCtx.close(); } catch (er) {} capCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    await capCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
+    const srcNode = capCtx.createMediaStreamSource(micStream);
+    workletNode = new AudioWorkletNode(capCtx, "cap");
+    srcNode.connect(workletNode);
+    workletNode.port.onmessage = (e) => {
+      onLevel(e.data.rms || 0);
+      const live = pttMode ? pttHeld : sending;
+      if (e.data.pcm && live && ws && ws.readyState === 1) ws.send(e.data.pcm);
+    };
+  }
+  function stopMic() {
+    sending = false; pttHeld = false;
+    micStream && micStream.getTracks().forEach((t) => t.stop()); micStream = null;
+    try { capCtx && capCtx.close(); } catch (e) {} capCtx = null; workletNode = null; levelVal = 0;
+  }
+
+  // ---------- session: stays open when the mic is muted ----------
+  let readyResolve = null;
+  function ensureSession() {
+    const mode = pttMode ? "ptt" : "vad";
+    if (ws && ws.readyState <= 1 && sessionMode === mode) return readyPromise;
+    if (ws) endSession();
+    sessionMode = mode; ensureOut();
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws`); ws.binaryType = "arraybuffer";
+    readyPromise = new Promise((res) => { readyResolve = res; });
+    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", device: deviceId, id_token: idToken, mode }));
     ws.onmessage = onMessage;
-    ws.onclose = () => { if (live) stop("Session ended. Tap to talk again."); };
-    return new Promise((res) => { ws.onopen = res; });
+    ws.onclose = () => { readyResolve && readyResolve(); ws = null; sessionMode = null; sending = false; updateState("Session ended. Tap the mic to continue; I remember where we were."); };
+    return readyPromise;
   }
-  async function start(withMic = true) {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    live = true; state.textContent = "Connecting…";
-    if (withMic) {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
-      const srcNode = ctx.createMediaStreamSource(micStream);
-      workletNode = new AudioWorkletNode(ctx, "cap");
-      srcNode.connect(workletNode);
-      workletNode.port.onmessage = (e) => {
-        levelVal = e.data.rms || 0;
-        if (levelVal > 0.04) { lastVoiceAt = performance.now(); awaitingFirstAudio = true; }
-        if (e.data.pcm && ws && ws.readyState === 1) ws.send(e.data.pcm);
-      };
-      talkBtn.classList.add("live");
-    }
-    await openSocket();
-  }
-  function stop(msg) {
-    live = false; talkBtn.classList.remove("live");
-    try { ws && ws.close(); } catch (e) {}
-    micStream && micStream.getTracks().forEach((t) => t.stop()); micStream = null;
-    stopPlayback(); try { ctx && ctx.close(); } catch (e) {}
-    ws = null; ctx = null; state.textContent = msg || "Stopped. Tap to talk again.";
+  let readyPromise = null;
+  function endSession() { try { ws && ws.close(); } catch (e) {} ws = null; sessionMode = null; stopPlayback(); }
+
+  function updateState(msg) {
+    talkBtn.classList.toggle("live", !pttMode && sending);
+    talkBtn.classList.toggle("muted", !pttMode && !!ws && !sending);
+    if (msg) { state.textContent = msg; return; }
+    if (pttMode) state.textContent = "Hold the mic button while you speak, release when done.";
+    else if (sending) state.textContent = "Listening… speak naturally, interrupt any time. Tap to mute.";
+    else if (ws) state.textContent = "Mic off. Tap to talk, or type below. The conversation stays open.";
+    else state.textContent = "Tap to start. Speak Telugu, Hindi, Tamil, Marathi or English.";
   }
 
   function onMessage(e) {
     if (typeof e.data !== "string") {
+      if (dropAudio) return;
       if (awaitingFirstAudio && lastVoiceAt && !agentTurnOpen) {
         const ms = Math.round(performance.now() - lastVoiceAt);
         if (ms < 15000) $("latClient").textContent = ms + " ms";
@@ -127,15 +212,28 @@
     }
     const ev = JSON.parse(e.data);
     switch (ev.type) {
-      case "ready": state.textContent = micStream ? "Listening… speak naturally, interrupt any time." : "Connected (typing mode). Tap the mic to talk."; $("modelName").textContent = ev.model; sys("Connected to " + ev.model); break;
+      case "ready": $("modelName").textContent = ev.model; if (ev.user) showUser(ev.user);
+        if (!ev.remembered) sys("Connected to " + ev.model);
+        readyResolve && readyResolve(); updateState(); break;
+      case "history": {
+        convo.innerHTML = "";
+        bubble("sep", "Earlier in this shift");
+        ev.lines.forEach(([r, t]) => bubble((r === "user" ? "user" : "agent") + " earlier", t));
+        (ev.records || []).forEach((r) => bubble("sys", `${r.id} ${r.status}: ${r.what || ""}`));
+        bubble("sep", "Now");
+        if (ev.asset && ev.asset.id) { currentAsset = ev.asset.id; refreshAsset(); }
+        break;
+      }
       case "input_transcript":
+        dropAudio = false;
         if (!userBubble) { userBubble = bubble("user", ""); agentBubble = null; }
         userBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
       case "output_transcript":
+        if (dropAudio) break;
         if (!agentBubble) agentBubble = bubble("agent", "");
         agentBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
-      case "interrupted": stopPlayback(); bubble("interrupt", "⏸ interrupted, listening"); agentBubble = null; agentTurnOpen = false; break;
-      case "turn_complete": agentTurnOpen = false; agentBubble = null; userBubble = null;
+      case "interrupted": if (isPlaying()) bargeIn("server"); else { stopPlayback(); agentBubble = null; agentTurnOpen = false; } dropAudio = false; break;
+      case "turn_complete": agentTurnOpen = false; agentBubble = null; userBubble = null; dropAudio = false;
         if (pendingText) { const f = pendingText; pendingText = null; f(); }
         break;
       case "latency": $("latServer").textContent = ev.ms + " ms"; break;
@@ -144,26 +242,45 @@
       case "error": sys("⚠ " + ev.message); break;
       case "reconnecting": stopPlayback(); agentBubble = null; userBubble = null; sys("↻ " + ev.message); break;
       case "resumed": sys("Reconnected. Conversation and pending drafts kept."); break;
-      case "closed": sys("Session closed."); break;
+      case "closed": break;
     }
   }
 
-  talkBtn.onclick = () => {
-    if (live && micStream) return stop();
-    if (live && !micStream) stop();  // switch from typing mode to voice
-    start(true).catch((err) => { state.textContent = "Mic error: " + err.message + ". You can still type."; live = false; });
+  // Tap: mute / unmute (the session and its memory stay). Push-to-talk: hold to speak.
+  talkBtn.onclick = async () => {
+    if (pttMode) return;
+    try {
+      if (sending) { sending = false; updateState(); return; }
+      await startMic(); await ensureSession();
+      if (!ws) { updateState("Could not connect. Please try again."); return; }
+      sending = true; updateState();
+    } catch (err) { updateState("Mic error: " + err.message + ". You can still type."); }
   };
-  $("typeForm").onsubmit = (e) => {
+  const pttDown = async (e) => {
+    if (!pttMode) return; e.preventDefault();
+    try { await startMic(); await ensureSession(); } catch (err) { updateState("Mic error: " + err.message); return; }
+    pttHeld = true; talkBtn.classList.add("holding");
+    if (isPlaying()) bargeIn("local");
+    ws && ws.readyState === 1 && ws.send(JSON.stringify({ type: "ptt", on: true }));
+    lastVoiceAt = performance.now(); state.textContent = "Speaking… release when done.";
+  };
+  const pttUp = () => {
+    if (!pttMode || !pttHeld) return;
+    pttHeld = false; talkBtn.classList.remove("holding"); lastVoiceAt = performance.now(); awaitingFirstAudio = true;
+    ws && ws.readyState === 1 && ws.send(JSON.stringify({ type: "ptt", on: false })); updateState();
+  };
+  talkBtn.addEventListener("pointerdown", pttDown);
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => talkBtn.addEventListener(ev, pttUp));
+
+  $("typeForm").onsubmit = async (e) => {
     e.preventDefault(); const t = $("typeInput").value.trim(); if (!t) return;
-    const send = () => { ws.send(JSON.stringify({ type: "text", text: t })); $("typeInput").value = ""; awaitingFirstAudio = true; lastVoiceAt = performance.now(); };
-    if (!ws || ws.readyState !== 1) {
-      // Typing works without a microphone: open a session and send once the agent is ready.
-      pendingText = send;
-      start(false).catch((err) => { state.textContent = "Connection error: " + err.message; live = false; });
-      return;
-    }
-    send();
+    $("typeInput").value = "";
+    try { await ensureSession(); } catch (err) { updateState("Connection error: " + err.message); return; }
+    if (!ws || ws.readyState !== 1) { updateState("Could not connect. Please try again."); return; }
+    if (isPlaying()) bargeIn("local");
+    ws.send(JSON.stringify({ type: "text", text: t })); awaitingFirstAudio = true; lastVoiceAt = performance.now();
   };
+  updateState();
 
   // level meter
   const cv = $("level"), g = cv.getContext("2d");

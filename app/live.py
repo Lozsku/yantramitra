@@ -1,9 +1,14 @@
 """Bridge between a browser WebSocket and a Gemini Live API session.
 
-Browser -> server: binary frames of 16 kHz mono PCM16, or JSON {"type": "text", "text": ...}
+Browser -> server:
+  first message (optional) {"type": "hello", "device": "<uuid>", "id_token": "<Google ID token>", "mode": "vad"|"ptt"}
+  binary frames of 16 kHz mono PCM16
+  {"type": "text", "text": ...}                       typed question
+  {"type": "ptt", "on": true|false}                   push-to-talk press / release (mode "ptt")
+  {"type": "barge_in", "heard_s": x, "total_s": y}    the browser cut the agent's audio because the technician spoke
 Server -> browser: binary frames of 24 kHz PCM16 audio, and JSON events:
-  ready, input_transcript, output_transcript, tool_call, tool_result, interrupted,
-  turn_complete, latency, usage, error, closed
+  ready, history, input_transcript, output_transcript, tool_call, tool_result, interrupted,
+  turn_complete, latency, usage, reconnecting, resumed, error, closed
 """
 import asyncio
 import json
@@ -14,14 +19,15 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import config, guard
-from .prompts import GREETING, SYSTEM_PROMPT
+from . import auth, config, guard, memory
+from .prompts import GREETING, SYSTEM_PROMPT, VOCABULARY, vocabulary_note
 from .tools import DECLARATIONS, ToolBox
 
 log = logging.getLogger("live")
 
 
-def build_config() -> types.LiveConnectConfig:
+def build_config(mode: str = "vad", asr_hints: bool = None) -> types.LiveConnectConfig:
+    asr_hints = config.LIVE_ASR_HINTS if asr_hints is None else asr_hints
     decls = []
     for d in DECLARATIONS:
         fd = types.FunctionDeclaration(name=d["name"], description=d["description"], parameters=d["parameters"])
@@ -30,22 +36,32 @@ def build_config() -> types.LiveConnectConfig:
         except Exception:
             pass
         decls.append(fd)
+    if mode == "ptt":
+        # Loud areas: the technician holds the button while speaking, so noise never starts or ends a turn.
+        vad = types.AutomaticActivityDetection(disabled=True)
+    else:
+        vad = types.AutomaticActivityDetection(
+            # Plant noise: be slow to decide speech started, quick to notice it ended.
+            start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+            end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+            prefix_padding_ms=200,
+            silence_duration_ms=500,
+        )
+    transcription = types.AudioTranscriptionConfig()
+    if asr_hints:
+        # Tell the recogniser which languages to expect and bias it toward plant words.
+        transcription = types.AudioTranscriptionConfig(language_codes=config.ASR_LANGUAGES, custom_vocabulary=VOCABULARY)
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
-        system_instruction=types.Content(parts=[types.Part(text=SYSTEM_PROMPT)]),
+        system_instruction=types.Content(parts=[types.Part(text=SYSTEM_PROMPT + vocabulary_note())]),
         tools=[types.Tool(function_declarations=decls)],
-        input_audio_transcription=types.AudioTranscriptionConfig(),
+        input_audio_transcription=transcription,
         output_audio_transcription=types.AudioTranscriptionConfig(),
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.VOICE))),
         realtime_input_config=types.RealtimeInputConfig(
-            automatic_activity_detection=types.AutomaticActivityDetection(
-                # Plant noise: be slow to decide speech started, quick to notice it ended.
-                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
-                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
-                prefix_padding_ms=200,
-                silence_duration_ms=500,
-            )),
+            automatic_activity_detection=vad,
+            activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS),
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
     )
 
@@ -55,11 +71,27 @@ def make_client() -> genai.Client:
 
 
 class Turn:
+    """State of the agent's current spoken answer, for latency and interruption handling."""
+
     def __init__(self):
         self.user_speaking = False
         self.user_end_t = None
         self.first_audio_sent = False
+        self.generating = False      # Gemini is still sending audio for this answer
+        self.audio_s = 0.0           # seconds of answer audio sent to the browser
+        self.text = ""               # transcript of the answer so far
+        self.suppress = False        # drop the rest of an answer the technician cut off
+        self.cut_noted = False
+        self.last_text, self.last_audio_s = "", 0.0
 
+    def new_answer(self):
+        if self.text:
+            self.last_text, self.last_audio_s = self.text, self.audio_s
+        self.first_audio_sent = False
+        self.generating = False
+        self.audio_s = 0.0
+        self.text = ""
+        self.cut_noted = False
 
 
 def _retryable(e: Exception) -> bool:
@@ -67,31 +99,25 @@ def _retryable(e: Exception) -> bool:
     return any(k in txt for k in ("1006", "1011", "ConnectionClosed", "EOFError", "unexpected end", "internal", "UNAVAILABLE", "503"))
 
 
-class History:
-    """Short rolling transcript so a dropped Live connection can resume with context."""
+def _config_rejected(e: Exception) -> bool:
+    txt = f"{e}".lower()
+    return any(k in txt for k in ("invalid argument", "invalid_argument", "unknown name", "not supported", "1007", "400"))
 
-    def __init__(self, max_lines: int = 12):
-        self.lines: list[list[str]] = []
-        self.max_lines = max_lines
 
-    def add(self, role: str, text: str):
-        if self.lines and self.lines[-1][0] == role:
-            self.lines[-1][1] += text
-        else:
-            self.lines.append([role, text])
-        self.lines = self.lines[-self.max_lines:]
-
-    def note_tool(self, name: str, result: dict):
-        self.lines.append(["tool", f"{name} -> {json.dumps(result, default=str)[:300]}"])
-        self.lines = self.lines[-self.max_lines:]
-
-    def resume_prompt(self, tb) -> str:
-        convo = "\n".join(f"{r}: {t.strip()}" for r, t in self.lines if t.strip())
-        drafts = getattr(tb, "drafts", {}) or {}
-        open_d = ", ".join(f"{k} ({v.get('kind', 'draft')})" for k, v in drafts.items() if isinstance(v, dict)) or "none"
-        return ("[System note, not spoken by the technician] The voice connection dropped and was restored. "
-                "Do not greet again and do not repeat your last answer. Continue the same conversation. "
-                f"Open drafts awaiting a yes: {open_d}.\nConversation so far:\n{convo}")
+async def _hello(ws: WebSocket, timeout: float = 1.5):
+    """Read the optional hello. Returns (hello_dict, first_other_message_or_None)."""
+    try:
+        msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
+    except asyncio.TimeoutError:
+        return {}, None
+    if msg.get("text"):
+        try:
+            data = json.loads(msg["text"])
+            if data.get("type") == "hello":
+                return data, None
+        except Exception:
+            pass
+    return {}, msg
 
 
 async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client):
@@ -101,7 +127,14 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
         await ws.close()
         return
     started = time.time()
-    tb = ToolBox()
+    hello, early_msg = await _hello(ws)
+    user = auth.verify(hello.get("id_token", ""))
+    uid = user["uid"] if user else ("d:" + str(hello.get("device", ""))[:80])
+    if not memory.valid_uid(uid):
+        uid = ""
+    mode = "ptt" if hello.get("mode") == "ptt" else "vad"
+    mem = memory.load(uid)
+    tb = ToolBox(user_name=user["name"] if user else "", drafts=mem["drafts"])
     turn = Turn()
 
     async def send_event(ev: dict):
@@ -110,51 +143,106 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
         except Exception:
             pass
 
+    def remember():
+        mem["drafts"] = {k: {kk: vv for kk, vv in v.items() if kk != "turn"} for k, v in tb.drafts.items()}
+        memory.save(uid, mem)
+
     def user_activity():
         if not turn.user_speaking:
             turn.user_speaking = True
             tb.note_user_turn()
         turn.user_end_t = time.perf_counter()
 
-    hist = History()
+    asr_hints = None
     try:
         client = client_factory()
         attempt = 0
         while True:
             remaining = config.MAX_SESSION_SECONDS - (time.time() - started)
             if remaining <= 5:
-                await send_event({"type": "error", "message": "Demo sessions are limited to 5 minutes. Press Start to talk again."})
+                await send_event({"type": "error", "message": "Demo sessions are limited to 5 minutes. Tap the mic to continue; I will remember where we were."})
                 break
             try:
-                async with client.aio.live.connect(model=config.LIVE_MODEL, config=build_config()) as session:
+                async with client.aio.live.connect(model=config.LIVE_MODEL, config=build_config(mode, asr_hints)) as session:
                     if attempt == 0:
-                        await send_event({"type": "ready", "model": config.LIVE_MODEL, "max_seconds": config.MAX_SESSION_SECONDS})
-                        await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=GREETING)]),
+                        await send_event({"type": "ready", "model": config.LIVE_MODEL, "max_seconds": config.MAX_SESSION_SECONDS,
+                                          "mode": mode, "user": user and {"name": user["name"], "picture": user["picture"]},
+                                          "remembered": memory.has_context(mem)})
+                        if memory.has_context(mem):
+                            await send_event({"type": "history", "lines": [l for l in mem["lines"] if l[0] != "tool"],
+                                              "records": mem["records"], "asset": mem["asset"]})
+                            opener = memory.context_prompt(mem, "welcome_back")
+                        else:
+                            opener = GREETING
+                        await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=opener)]),
                                                           turn_complete=True)
                     else:
                         # Upstream dropped: carry the conversation and open drafts into the new session.
                         await session.send_client_content(
-                            turns=types.Content(role="user", parts=[types.Part(text=hist.resume_prompt(tb))]), turn_complete=False)
+                            turns=types.Content(role="user", parts=[types.Part(text=memory.context_prompt(mem, "reconnect"))]),
+                            turn_complete=False)
                         await send_event({"type": "resumed"})
 
+                    async def note_cut(heard_s: float):
+                        """Tell Gemini what the technician actually heard before cutting it off."""
+                        text, total = (turn.text, turn.audio_s) if turn.text else (turn.last_text, turn.last_audio_s)
+                        if turn.cut_noted or not text:
+                            return
+                        turn.cut_noted = True
+                        turn.last_text = ""
+                        frac = max(0.0, min(1.0, heard_s / total)) if total else 0.0
+                        heard = text[: int(len(text) * frac)].strip()
+                        if mem["lines"] and mem["lines"][-1][0] == "agent":
+                            mem["lines"][-1][1] = heard + " [cut off]"
+                        note = ("[System note, not spoken by the technician] The technician interrupted your last answer. "
+                                f"They heard only: \"{heard}\". The rest was not heard; do not continue or repeat it. "
+                                "Listen to what they say now and answer only that, in one or two short sentences.")
+                        await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=note)]),
+                                                          turn_complete=False)
+
+                    async def handle(msg):
+                        if msg.get("type") == "websocket.disconnect":
+                            return False
+                        if msg.get("bytes"):
+                            await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type="audio/pcm;rate=16000"))
+                            return True
+                        if not msg.get("text"):
+                            return True
+                        data = json.loads(msg["text"])
+                        kind = data.get("type")
+                        if kind == "text" and data.get("text"):
+                            user_activity()
+                            turn.user_speaking = False
+                            if turn.generating:
+                                turn.suppress = True
+                            await send_event({"type": "input_transcript", "text": data["text"], "typed": True})
+                            memory.add_line(mem, "user", data["text"])
+                            await session.send_client_content(
+                                turns=types.Content(role="user", parts=[types.Part(text=data["text"])]), turn_complete=True)
+                        elif kind == "ptt":
+                            if data.get("on"):
+                                user_activity()
+                                if turn.generating:
+                                    turn.suppress = True
+                                await session.send_realtime_input(activity_start=types.ActivityStart())
+                            else:
+                                turn.user_end_t = time.perf_counter()
+                                await session.send_realtime_input(activity_end=types.ActivityEnd())
+                        elif kind == "barge_in":
+                            if turn.generating:
+                                turn.suppress = True
+                            await note_cut(float(data.get("heard_s") or 0))
+                        elif kind == "audio_end":
+                            await session.send_realtime_input(audio_stream_end=True)
+                        return True
+
                     async def upstream():
-                        while True:
-                            msg = await ws.receive()
-                            if msg.get("type") == "websocket.disconnect":
+                        if early_msg is not None and attempt == 0:
+                            if not await handle(early_msg):
                                 return
-                            if msg.get("bytes"):
-                                await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type="audio/pcm;rate=16000"))
-                            elif msg.get("text"):
-                                data = json.loads(msg["text"])
-                                if data.get("type") == "text" and data.get("text"):
-                                    user_activity()
-                                    turn.user_speaking = False
-                                    await send_event({"type": "input_transcript", "text": data["text"], "typed": True})
-                                    hist.add("user", data["text"])
-                                    await session.send_client_content(
-                                        turns=types.Content(role="user", parts=[types.Part(text=data["text"])]), turn_complete=True)
-                                elif data.get("type") == "audio_end":
-                                    await session.send_realtime_input(audio_stream_end=True)
+                        while True:
+                            if not await handle(await ws.receive()):
+                                return
 
                     async def downstream():
                         while True:
@@ -169,43 +257,52 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                                 if sc:
                                     if sc.input_transcription and sc.input_transcription.text:
                                         user_activity()
-                                        hist.add("user", sc.input_transcription.text)
+                                        memory.add_line(mem, "user", sc.input_transcription.text)
                                         await send_event({"type": "input_transcript", "text": sc.input_transcription.text,
                                                           "lang": sc.input_transcription.language_code})
                                     if sc.model_turn:
                                         for p in sc.model_turn.parts or []:
                                             if p.inline_data and p.inline_data.data:
+                                                if turn.suppress:
+                                                    continue
+                                                turn.generating = True
                                                 if not turn.first_audio_sent:
                                                     turn.first_audio_sent = True
                                                     if turn.user_end_t:
                                                         await send_event({"type": "latency", "ms": round((time.perf_counter() - turn.user_end_t) * 1000),
                                                                           "measure": "end of user speech to first agent audio (server)"})
                                                     turn.user_speaking = False
+                                                turn.audio_s += len(p.inline_data.data) / 48000  # 24 kHz, 16-bit mono
                                                 await ws.send_bytes(p.inline_data.data)
-                                    if sc.output_transcription and sc.output_transcription.text:
-                                        hist.add("agent", sc.output_transcription.text)
+                                    if sc.output_transcription and sc.output_transcription.text and not turn.suppress:
+                                        turn.text += sc.output_transcription.text
+                                        memory.add_line(mem, "agent", sc.output_transcription.text)
                                         await send_event({"type": "output_transcript", "text": sc.output_transcription.text})
                                     if sc.interrupted:
                                         await send_event({"type": "interrupted"})
-                                        turn.first_audio_sent = False
+                                        turn.suppress = False
+                                        turn.new_answer()
                                     if sc.turn_complete:
-                                        await send_event({"type": "turn_complete"})
-                                        turn.first_audio_sent = False
+                                        if not turn.suppress:
+                                            await send_event({"type": "turn_complete"})
+                                        turn.suppress = False
+                                        turn.new_answer()
                                         turn.user_speaking = False
+                                        remember()
                                 if m.tool_call and m.tool_call.function_calls:
                                     responses = []
                                     for fc in m.tool_call.function_calls:
                                         await send_event({"type": "tool_call", "name": fc.name, "args": fc.args})
                                         result = await tb.run(fc.name, dict(fc.args or {}))
                                         await send_event({"type": "tool_result", "name": fc.name, "result": result})
-                                        hist.note_tool(fc.name, result)
+                                        memory.note_tool(mem, fc.name, result)
                                         responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                                     await session.send_tool_response(function_responses=responses)
+                                    remember()
                                 if m.usage_metadata and m.usage_metadata.total_token_count:
                                     await send_event({"type": "usage", "total_tokens": m.usage_metadata.total_token_count})
                                 if m.go_away:
                                     await send_event({"type": "error", "message": "Session is ending soon, please reconnect."})
-
 
                     tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
                     done, pending = await asyncio.wait(tasks, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
@@ -215,11 +312,15 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                     if errors:
                         raise errors[0]
                     if not done:
-                        await send_event({"type": "error", "message": "Demo sessions are limited to 5 minutes. Press Start to talk again."})
+                        await send_event({"type": "error", "message": "Demo sessions are limited to 5 minutes. Tap the mic to continue; I will remember where we were."})
                     break
             except (WebSocketDisconnect, asyncio.CancelledError):
                 raise
             except Exception as e:
+                if attempt == 0 and asr_hints is not False and config.LIVE_ASR_HINTS and _config_rejected(e):
+                    log.warning("speech hints rejected by the model (%s); continuing without them", e)
+                    asr_hints = False
+                    continue
                 if attempt >= config.LIVE_RECONNECTS or not _retryable(e):
                     raise
                 attempt += 1
@@ -230,6 +331,7 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
         log.exception("live session failed")
         await send_event({"type": "error", "message": f"Voice session error: {e}"})
     finally:
+        remember()
         guard.finish(time.time() - started)
         await send_event({"type": "closed", "tool_log": tb.log})
         try:

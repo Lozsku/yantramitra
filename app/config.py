@@ -9,6 +9,14 @@ LIVE_MODEL = os.getenv("LIVE_MODEL", "gemini-3.8-live")
 TEXT_MODEL = os.getenv("TEXT_MODEL", "gemini-3.8-flash")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001")
 VOICE = os.getenv("VOICE", "Kore")
+# Speech recognition hints: expected languages and plant vocabulary (set LIVE_ASR_HINTS=0 to turn off).
+LIVE_ASR_HINTS = os.getenv("LIVE_ASR_HINTS", "1") == "1"
+ASR_LANGUAGES = os.getenv("ASR_LANGUAGES", "te-IN,hi-IN,ta-IN,mr-IN,en-IN").split(",")
+
+# Optional Google sign-in (OAuth web client id). Empty = anonymous, memory kept per browser.
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "")      # e.g. a plant's Workspace domain
+MEMORY_HOURS = float(os.getenv("MEMORY_HOURS", "12"))  # roughly one shift
 
 # Where the Action agent sends work orders. Defaults to this service's own maintenance API;
 # point it at an SAP PM / Maximo adapter in production.
