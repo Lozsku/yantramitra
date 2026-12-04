@@ -151,12 +151,30 @@
   $("pttMode").checked = pttMode;
   $("pttMode").onchange = () => { pttMode = $("pttMode").checked; try { localStorage.setItem("ym_ptt", pttMode ? "1" : "0"); } catch (e) {} endSession(); stopMic(); updateState(); };
 
-  async function startMic() {
-    if (micStream) return;
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    try { capCtx = new AudioContext({ sampleRate: 16000 }); const t = capCtx.createMediaStreamSource(micStream); t.disconnect(); }
-    catch (e) { try { capCtx && capCtx.close(); } catch (er) {} capCtx = new (window.AudioContext || window.webkitAudioContext)(); }
-    await capCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
+  // The microphone is held only while the technician is talking. Muting releases it (the browser's
+  // recording indicator goes off); the conversation itself stays open. micGen makes a stopMic() that
+  // lands while getUserMedia is still pending release that stream too, so quick taps never leave a mic open.
+  let micStarting = null, micStartingGen = -1, micGen = 0, pttReleaseTimer = null;
+  function startMic() {
+    if (micStream) return Promise.resolve();
+    if (micStarting && micStartingGen === micGen) return micStarting;  // never reuse a start that was cancelled
+    const p = openMic();
+    micStarting = p; micStartingGen = micGen;
+    const done = () => { if (micStarting === p) micStarting = null; };
+    p.then(done, done);
+    return p;
+  }
+  async function openMic() {
+    const gen = micGen;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (gen !== micGen) { stream.getTracks().forEach((t) => t.stop()); throw new Error("microphone was turned off"); }
+    let ctx;
+    try { ctx = new AudioContext({ sampleRate: 16000 }); const t = ctx.createMediaStreamSource(stream); t.disconnect(); }
+    catch (e) { try { ctx && ctx.close(); } catch (er) {} ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+    try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+    if (gen !== micGen) { stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch (e) {} throw new Error("microphone was turned off"); }
+    micStream = stream; capCtx = ctx;
     const srcNode = capCtx.createMediaStreamSource(micStream);
     workletNode = new AudioWorkletNode(capCtx, "cap");
     srcNode.connect(workletNode);
@@ -167,7 +185,8 @@
     };
   }
   function stopMic() {
-    sending = false; pttHeld = false;
+    micGen++; clearTimeout(pttReleaseTimer); micWanted = false;
+    sending = false; pttHeld = false; talkBtn.classList.remove("holding");
     micStream && micStream.getTracks().forEach((t) => t.stop()); micStream = null;
     try { capCtx && capCtx.close(); } catch (e) {} capCtx = null; workletNode = null; levelVal = 0;
   }
@@ -180,11 +199,16 @@
     if (ws) endSession();
     sessionMode = mode; ensureOut();
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/ws`); ws.binaryType = "arraybuffer";
+    const sock = new WebSocket(`${proto}://${location.host}/ws`); sock.binaryType = "arraybuffer"; ws = sock;
     readyPromise = new Promise((res) => { readyResolve = res; });
-    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", device: deviceId, id_token: idToken, mode, greet }));
-    ws.onmessage = onMessage;
-    ws.onclose = () => { readyResolve && readyResolve(); ws = null; sessionMode = null; sending = false; updateState("Session ended. Tap the mic to continue; I remember where we were."); };
+    sock.onopen = () => sock.send(JSON.stringify({ type: "hello", device: deviceId, id_token: idToken, mode, greet }));
+    sock.onmessage = onMessage;
+    sock.onclose = () => {
+      if (ws && ws !== sock) return;  // an older session closing late must not tear down the current one
+      readyResolve && readyResolve(); ws = null; sessionMode = null;
+      stopMic();  // no session, nothing to listen for
+      updateState("Session ended. Tap the mic to continue; I remember where we were.");
+    };
     return readyPromise;
   }
   let readyPromise = null;
@@ -247,27 +271,56 @@
   }
 
   // Tap: mute / unmute (the session and its memory stay). Push-to-talk: hold to speak.
+  // micWanted flips at once on each tap, so a second tap while the mic is still opening turns it off again.
+  // tapSeq lets only the latest tap decide the outcome when taps overlap a slow mic start.
+  let micWanted = false, pttPressed = false, tapSeq = 0;
+  function muteMic() {
+    // Tell Gemini the audio stream paused so it finishes the turn instead of waiting for silence.
+    if (sending && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "audio_end" }));
+    stopMic(); updateState();
+  }
   talkBtn.onclick = async () => {
     if (pttMode) return;
+    const my = ++tapSeq;
+    if (micWanted) { muteMic(); return; }
+    micWanted = true; updateState("Starting the microphone…");
     try {
-      if (sending) { sending = false; updateState(); return; }
       await startMic(); await ensureSession();
-      if (!ws) { updateState("Could not connect. Please try again."); return; }
+      if (my !== tapSeq) return;  // a later tap took over
+      if (!micWanted) { stopMic(); updateState(); return; }
+      if (!ws) { stopMic(); updateState("Could not connect. Please try again."); return; }
       sending = true; updateState();
-    } catch (err) { updateState("Mic error: " + err.message + ". You can still type."); }
+    } catch (err) {
+      if (my !== tapSeq) return;
+      if (!micWanted) { updateState(); return; }
+      stopMic(); updateState("Mic error: " + err.message + ". You can still type.");
+    }
   };
+  // Push-to-talk keeps the mic for a few seconds after release, so quick follow-ups don't lose
+  // their first syllable to mic start-up, then releases it.
+  const PTT_KEEP_MS = 4000;
+  function schedulePttRelease() {
+    clearTimeout(pttReleaseTimer);
+    pttReleaseTimer = setTimeout(() => { if (!pttHeld && !pttPressed) { stopMic(); updateState(); } }, PTT_KEEP_MS);
+  }
   const pttDown = async (e) => {
     if (!pttMode) return; e.preventDefault();
-    try { await startMic(); await ensureSession(); } catch (err) { updateState("Mic error: " + err.message); return; }
+    pttPressed = true; clearTimeout(pttReleaseTimer);
+    try { await startMic(); await ensureSession(); }
+    catch (err) { pttPressed = false; updateState("Mic error: " + err.message); return; }
+    if (!pttPressed) { schedulePttRelease(); return; }  // released before the mic was ready
     pttHeld = true; talkBtn.classList.add("holding");
     if (isPlaying()) bargeIn("local");
     ws && ws.readyState === 1 && ws.send(JSON.stringify({ type: "ptt", on: true }));
     lastVoiceAt = performance.now(); state.textContent = "Speaking… release when done.";
   };
   const pttUp = () => {
-    if (!pttMode || !pttHeld) return;
+    if (!pttMode) return;
+    pttPressed = false;
+    if (!pttHeld) return;
     pttHeld = false; talkBtn.classList.remove("holding"); lastVoiceAt = performance.now(); awaitingFirstAudio = true;
     ws && ws.readyState === 1 && ws.send(JSON.stringify({ type: "ptt", on: false })); updateState();
+    schedulePttRelease();
   };
   talkBtn.addEventListener("pointerdown", pttDown);
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => talkBtn.addEventListener(ev, pttUp));

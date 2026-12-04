@@ -450,3 +450,24 @@ def test_typed_first_question_is_answered_not_greeted(fresh_store, monkeypatch):
         _until(ws, "turn_complete")
     assert "Do not greet" in s2.client_content[0] and "Coal mill pump pressure low" in s2.client_content[0]
     assert s2.client_content[1] == "And the oil temperature?"
+
+
+def test_muting_the_mic_ends_the_audio_stream_but_keeps_the_conversation(fresh_store, monkeypatch):
+    class Refusing(ScriptSession):
+        async def send_realtime_input(self, **kw):
+            self.realtime.append(kw)
+            if kw.get("audio_stream_end"):
+                raise RuntimeError("1007 audio_stream_end not supported")
+
+    s = Refusing()
+    _patch(monkeypatch, _client_for([s]))
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "device": "test-device-mute", "greet": False}))
+        _until(ws, "ready")
+        ws.send_bytes(b"\x00\x00" * 320)
+        ws.send_text(json.dumps({"type": "audio_end"}))  # the technician taps the mic off
+        ws.send_text(json.dumps({"type": "text", "text": "Still there?"}))
+        _, seen = _until(ws, "turn_complete")
+    assert "error" not in seen  # a refused hint must not end the session
+    assert [list(k.keys())[0] for k in s.realtime] == ["audio", "audio_stream_end"]
+    assert s.client_content == ["Still there?"]

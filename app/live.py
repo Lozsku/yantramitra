@@ -235,8 +235,13 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                             if turn.generating:
                                 turn.suppress = True
                             await note_cut(float(data.get("heard_s") or 0))
-                        elif kind == "audio_end":
-                            await session.send_realtime_input(audio_stream_end=True)
+                        elif kind == "audio_end" and mode == "vad":
+                            # The technician muted the mic: let Gemini close the turn instead of waiting for silence.
+                            # Only a hint, so a refusal must not end the conversation.
+                            try:
+                                await session.send_realtime_input(audio_stream_end=True)
+                            except Exception as e:
+                                log.warning("audio_stream_end not accepted: %s", e)
                         return True
 
                     async def upstream():

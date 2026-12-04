@@ -215,7 +215,7 @@ Testing the deployed app showed three problems. This section explains each one a
 
 **Fix.**
 
-* Tapping the mic now **mutes** it. The session stays open, so typing and talking continue in the same conversation.
+* Tapping the mic now **mutes** it. The session stays open, so typing and talking continue in the same conversation. Muting also releases the microphone (the browser's recording indicator goes off) and tells Gemini the audio stream has paused; the next tap opens the mic again.
 * **Conversation memory** (`app/memory.py`) is saved after every turn and every tool call: the last 16 lines of conversation, the last machine discussed, the records raised (work orders, permits) and drafts still waiting for a yes. It lives in Firestore for one shift (12 hours, `MEMORY_HOURS`).
 * When a new session starts, the server reloads that memory, shows the earlier conversation in the page, and gives Gemini a short note: last machine, records raised, open drafts and recent lines. The agent welcomes the technician back instead of greeting a stranger.
 * A draft carried over from an earlier session still needs a **new** spoken yes in the new session before anything is written.
@@ -237,7 +237,7 @@ Sign-in is optional, so judges and visitors can still try the demo without an ac
 
 * **Microphone capture** runs in its own 16 kHz audio context when the browser allows it, so the browser's resampler (with an anti-alias filter) converts from 48 kHz. Otherwise the AudioWorklet averages blocks of samples before decimating instead of simply dropping samples, which removes most of the aliasing that blurs consonants. Frames are 40 ms of 16 kHz mono PCM16. Echo cancellation, noise suppression and automatic gain are requested from the browser.
 * **Playback** schedules 24 kHz PCM chunks back to back and tracks how much of the current answer has actually been played, for the barge-in note above.
-* **Mic button:** tap to talk, tap again to mute (the session stays open). In push-to-talk mode, hold to talk.
+* **Mic button:** tap to talk, tap again to mute (the session stays open, the microphone is released). In push-to-talk mode, hold to talk; the microphone is released a few seconds after the last release.
 * **Typing** works in the same session, with or without the mic.
 * **Panels:** live readings for the machine being discussed, the conversation, sources used, an agent actions log with tool timings, the confirm card, and latency and token counters.
 
@@ -272,7 +272,7 @@ Details are in [COSTS.md](COSTS.md).
 
 ## 15. Testing
 
-**Offline tests** (`pytest -q`, 15 tests, no network needed):
+**Offline tests** (`pytest -q`, 16 tests, no network needed):
 
 * Asset lookup, including garbled names, and live readings.
 * Knowledge search finds the right troubleshooting section and past work orders.
@@ -284,6 +284,7 @@ Details are in [COSTS.md](COSTS.md).
 * Memory survives a closed session: a new session on the same browser gets the earlier conversation, and "New conversation" clears it.
 * A barge-in tells Gemini only the part of the answer that was actually heard.
 * Push-to-talk turns off automatic voice detection and sends activity start and end signals.
+* Muting the mic ends the audio stream without ending the conversation, even if Gemini refuses the signal.
 * Speech hints (languages and plant vocabulary) are in the session config; a bad Google token is rejected.
 
 **Live voice evaluation** (`eval/`): real Gemini Live sessions fed with recorded speech in five languages, mixed with plant noise. See [EVALUATION.md](EVALUATION.md).
@@ -301,7 +302,7 @@ Details are in [COSTS.md](COSTS.md).
 | Tool latency (maintenance API write + read-back) | about 120 to 220 ms |
 | Work orders created only after a spoken yes | enforced by code; same-turn confirms blocked in tests |
 | Records verified by read-back before the agent says "done" | every work order |
-| Offline tests | 15 of 15 passing |
+| Offline tests | 16 of 16 passing |
 
 What this shows against the reviewers' two asks:
 
