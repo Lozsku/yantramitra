@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YantraMitra · voice maintenance co-pilot</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">YM</span><div><b>YantraMitra</b><small>Voice maintenance co-pilot · Gemini Live API</small></div></div>
+  <nav><a href="/board" target="_blank">Supervisor board ↗</a></nav>
+</header>
+
+<main>
+  <section class="left">
+    <div class="card asset" id="assetCard">
+      <div class="row"><b id="assetName">Kiln-2 ID fan</b><span class="pill bad" id="assetAlarm">loading…</span></div>
+      <div class="metrics" id="assetMetrics"></div>
+      <small class="muted">Live readings from the plant historian (simulated for the demo)</small>
+    </div>
+
+    <div class="card talk">
+      <button id="talkBtn" class="mic" aria-label="Start talking">
+        <svg viewBox="0 0 24 24" width="38" height="38"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11Z"/></svg>
+      </button>
+      <div id="talkState" class="state">Tap to start. Speak Telugu, Hindi or English.</div>
+      <canvas id="level" width="260" height="34"></canvas>
+      <div class="lat"><span>First audio</span><b id="latClient">–</b><span>server</span><b id="latServer">–</b><span>tokens</span><b id="tokens">–</b></div>
+      <form id="typeForm"><input id="typeInput" placeholder="…or type a question (no mic needed)"><button>Send</button></form>
+    </div>
+
+    <div class="card">
+      <b>Try saying</b>
+      <ul class="tips">
+        <li>"Kiln ID fan lo vibration ekkuva undi, last time em chesaru?"</li>
+        <li>"Bearing stock hai? Work order bana do."</li>
+        <li>Interrupt it mid-answer: "Ruko, pehle temperature batao."</li>
+        <li>"Permit kooda pampinchu" (send a permit request)</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mid card">
+    <div class="row"><b>Conversation</b><small class="muted" id="modelName"></small></div>
+    <div id="convo" class="convo"></div>
+    <div id="confirmBox" class="confirm hidden"></div>
+  </section>
+
+  <section class="right">
+    <div class="card"><b>Sources used</b><div id="sources" class="sources"><small class="muted">Manual pages, SOPs and past work orders appear here.</small></div></div>
+    <div class="card"><b>Agent actions</b><div id="toolLog" class="toollog"></div></div>
+  </section>
+</main>
+<footer>Prototype for Build with Google Gemini (PS 01). Plant data is synthetic. Sessions are limited to 5 minutes.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,625 @@
+[
+ {
+  "clip": "te_vibration",
+  "lang": "te-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1837,
+  "interrupted": false,
+  "heard": "kiln ID fan lo vibration ekkuvaga undi. Last time em chesaru?",
+  "said": "Present vibration six point six one mm per second undi, idi alarm limit paina undi. Last time March 2026 impeller clean chesi balance chesaru."
+ },
+ {
+  "clip": "te_vibration",
+  "lang": "te-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "kiln id fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "kiln id fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1916,
+  "interrupted": false,
+  "heard": "కిల్ ఐడి ఫ్యాన్ లో వైబ్రేషన్ ఎక్కువగా ఉంది. లాస్ట్ టైం ఏం చేశారు?",
+  "said": "ప్రస్తుతం వైబ్రేషన్ ఆరు పాయింట్ ఆరు రెండు మిల్లీమీటర్ పర్ సెకండ్ ఉంది. లాస్ట్ టైమ్ వర్క్ ఆర్డర్ 48213 లో ఇంపెల్లర్ క్లీనింగ్ మరియు బ్యాలెన్సింగ్ చేశారు."
+ },
+ {
+  "clip": "te_vibration",
+  "lang": "te-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1856,
+  "interrupted": false,
+  "heard": "ఈ ఐడి ఫ్యాన్ లో వైబ్రేషన్ ఎక్కువగా ఉంది. లాస్ట్ టైం ఏం చేశారు?",
+  "said": "ప్రస్తుతం వైబ్రేషన్ సిక్స్ పాయింట్ ఫైవ్ సిక్స్ మిల్లీమీటర్ పర్ సెకండ్ ఉంది. లాస్ట్ టైం మార్చిలో ఇంపెల్లర్ క్లీన్ చేసి బ్యాలెన్స్ చేశారు."
+ },
+ {
+  "clip": "hi_stock",
+  "lang": "hi-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "check_spare_stock",
+    "args": {
+     "part_no": "22220 E"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1993,
+  "interrupted": false,
+  "heard": "क्या IDFC KDE बेरिंग 22220 का स्टॉक है क्या?",
+  "said": "22220 E बेरिंग का एक पीस स्टॉक में है। यह Store B, rack 4 में रखा हुआ है।"
+ },
+ {
+  "clip": "hi_stock",
+  "lang": "hi-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "check_spare_stock",
+    "args": {
+     "part_no": "22220 K"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1857,
+  "interrupted": false,
+  "heard": "क्या Nike Fendi KD बेरिंग 22220 का स्टॉक है क्या?",
+  "said": "मुझे सिस्टम में part 22220 K नहीं मिला। क्या आप पार्ट नंबर फिर से चेक कर सकते हैं?"
+ },
+ {
+  "clip": "hi_stock",
+  "lang": "hi-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "check_spare_stock",
+    "args": {
+     "part_no": "22220 E"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1817,
+  "interrupted": false,
+  "heard": "क्या Nike KD 13 बेयरिंग 22220 का स्टॉक है क्या?",
+  "said": "Store B, rack 4 में एक बेयरिंग 22220 E स्टॉक में अवेलेबल है।"
+ },
+ {
+  "clip": "hinglish_temp",
+  "lang": "hi-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1867,
+  "interrupted": false,
+  "heard": "Kiln ID fan ka bearing temperature kitna hai abhi?",
+  "said": "Drive end bearing temperature abhi seventy-seven point four degree Celsius hai. Non-drive end fifty-seven point nine degree Celsius hai. Vibration abhi six point six millimeter per second par hai jo ki high hai."
+ },
+ {
+  "clip": "hinglish_temp",
+  "lang": "hi-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1824,
+  "interrupted": false,
+  "heard": "Gil Naidi Fun का बेरिंग टेम्परेचर कितना है अभी?",
+  "said": "Kiln-2 ID fan का ड्राइव एंड बेयरिंग टेम्परेचर seventy-seven point nine degrees Celsius है और नॉन-ड्राइव एंड का fifty-eight degrees Celsius है।"
+ },
+ {
+  "clip": "hinglish_temp",
+  "lang": "hi-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln 2 ID fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1762,
+  "interrupted": false,
+  "heard": "Gilgit-Baltistan का बैरोमीटर कितना है अभी?",
+  "said": "Kiln 2 ID fan ka DE bearing temperature seventy seven point four degrees Celsius hai, aur NDE bearing temperature fifty seven point nine degrees Celsius hai."
+ },
+ {
+  "clip": "te_history",
+  "lang": "te-IN",
+  "snr_db": null,
+  "pass": false,
+  "calls": [
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Baghouse fan"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "Baghouse fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": null,
+  "interrupted": false,
+  "heard": "Ramul Bhaag House fan history cheppu.",
+  "said": ""
+ },
+ {
+  "clip": "te_history",
+  "lang": "te-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "raw mill bag house fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1994,
+  "interrupted": false,
+  "heard": "Ramillies Vyak House plan history cheppu.",
+  "said": "Raw mill bag house fan history lo oka work order undi. February 2026 lo, vibration 5.1 mm/s vachinappudu foundation bolts tighten chesaru."
+ },
+ {
+  "clip": "te_history",
+  "lang": "te-IN",
+  "snr_db": 0,
+  "pass": false,
+  "calls": [
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Raw mill baghouse fan"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "Raw meal baghouse fan"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "Raw mill baghouse fan"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "baghouse fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 9209,
+  "interrupted": false,
+  "heard": "రామ్ విల్ బ్యాక్ హౌస్ ప్లాన్ హిస్టరీ చెప్పు.",
+  "said": "Raw mill baghouse fan అనే పేరుతో రికార్డులు కనిపించడం లేదు. మెరమెంటు దేనికోసం చేస్తున్నారో మరోసారి"
+ },
+ {
+  "clip": "hi_pump",
+  "lang": "hi-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Coal Mill Lube Oil Pump"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1819,
+  "interrupted": false,
+  "heard": "कोल मिल ल्यूबे ऑयल पंप का प्रेशर कम है, क्या करना चाहिए?",
+  "said": "abhi pump ka pressure two point two two bar dikha raha hai, jo safe limits ke andar hai. Kya aapko local gauge par pressure kam dikh raha hai?"
+ },
+ {
+  "clip": "hi_pump",
+  "lang": "hi-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "coal mill lube oil pump"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "low lube oil pressure troubleshooting",
+     "asset": "coal mill lube oil pump"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 4259,
+  "interrupted": false,
+  "heard": "Coal India Lube Oil Pump का प्रेशर कम हो। क्या करना चाहिए?",
+  "said": "अभी प्रेशर two point one six bar है, जो ठीक है। पर अगर प्रेशर गिरता है, तो suction strainer को चेक करें, oil level देखें, या standby pump पर स्विच करें। यह manual"
+ },
+ {
+  "clip": "hi_pump",
+  "lang": "hi-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "coal mill"
+    }
+   },
+   {
+    "name": "search_knowledge",
+    "args": {
+     "query": "low lube oil pressure"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 3488,
+  "interrupted": false,
+  "heard": "कोल में लू वॉल पंप का प्रेशर कम हो। क्या करना चाहिए?",
+  "said": "Abhi lube oil pressure normal hai, two point two four bar. Pressure kam hone par, MAN-LOP-zero-two section four point two ke mutabik suction strainer check karein aur oil level dekhein."
+ },
+ {
+  "clip": "en_wo",
+  "lang": "en-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "propose_work_order",
+    "args": {
+     "language": "en",
+     "asset": "KILN 2 ID FAN",
+     "spare_qty": 1,
+     "problem": "bearing replacement",
+     "action": "Replace the bearing"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1804,
+  "interrupted": false,
+  "heard": "Raise a work order to replace the the bearing on the kiln two ID fan and reserve one bearing.",
+  "said": "P2 work order for Kiln-2 ID fan: Replace the bearing. Shall I create it?"
+ },
+ {
+  "clip": "en_wo",
+  "lang": "en-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "KILN 2 ID FAN"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "KL2-IDF-01"
+    }
+   },
+   {
+    "name": "propose_work_order",
+    "args": {
+     "action": "Replace bearing",
+     "priority": "P2",
+     "spare_qty": 1,
+     "problem": "Bearing replacement",
+     "language": "en",
+     "spare_part": "22220 E",
+     "asset": "KL2-IDF-01"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 2395,
+  "interrupted": false,
+  "heard": "Raise a work order to replace the bearing on the kiln two ID fan and reserve one bearing.",
+  "said": "P2 work order for Kiln-2 ID fan: Replace bearing, reserve one 22220 E. Shall I create it?"
+ },
+ {
+  "clip": "en_wo",
+  "lang": "en-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "search_knowledge",
+    "args": {
+     "asset": "kiln 2 id fan",
+     "query": "bearing part number"
+    }
+   },
+   {
+    "name": "propose_work_order",
+    "args": {
+     "asset": "kiln 2 id fan",
+     "problem": "replace bearing on kiln 2 id fan",
+     "action": "replace bearing",
+     "priority": "P2",
+     "spare_part": "22220 E",
+     "spare_qty": 1
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 4786,
+  "interrupted": false,
+  "heard": "Raise a work order to replace the bearing on the kiln two ID fan and reserve one bearing.",
+  "said": "P2 work order for Kiln-2 ID fan: replace bearing, reserve one 22220 E bearing. Shall I create it?"
+ },
+ {
+  "clip": "ta_cooler",
+  "lang": "ta-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "cooler fan 3"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1772,
+  "interrupted": false,
+  "heard": "cooler fan மூன்றின் வைப்ரேஷன் எவ்வளவு?",
+  "said": "Cooler fan 3-in vibration 2.06 millimeter per second irukku."
+ },
+ {
+  "clip": "ta_cooler",
+  "lang": "ta-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "cooler fan 3"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1859,
+  "interrupted": false,
+  "heard": "cooler fan மூன்றின் வைப்ரேஷன் எவ்வளவு?",
+  "said": "Cooler fan மூன்றின் vibration இரண்டு புள்ளி பூஜ்ஜியம் ஏழு மில்லிமீட்டர் பர் செகண்ட் ஆக உள்ளது. இது அலாரம் லிமிட்டிற்குள் தான் உள்ளது."
+ },
+ {
+  "clip": "ta_cooler",
+  "lang": "ta-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Cooler Fan 3"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 2002,
+  "interrupted": false,
+  "heard": "Kohler sink மூன்றின் வைப்ரேஷன் எவ்வளவு?",
+  "said": "Cooler fan மூன்றுன் வைப்ரேஷன் ரெண்டு புள்ளி இரண்டு இரண்டு மில்லிமீட்டர் பர் செகண்ட் ஆக உள்ளது. இது நார்மல் ரேஞ்ச்ல தான் இருக்கு."
+ },
+ {
+  "clip": "mr_vibration",
+  "lang": "mr-IN",
+  "snr_db": null,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1752,
+  "interrupted": false,
+  "heard": "गिल नायडू फॅन्सी व्हायब्रेशन किती आहे?",
+  "said": "किलन-2 आयडी फॅनचे व्हायब्रेशन सहा पॉईंट सात एक मिलीमीटर पर सेकंद आहे, जे अलार्म लिमिटपेक्षा जास्त आहे."
+ },
+ {
+  "clip": "mr_vibration",
+  "lang": "mr-IN",
+  "snr_db": 5,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 2373,
+  "interrupted": false,
+  "heard": "केळीच्या झाडाची फॅन्सी व्हायब्रेशन किती आहे?",
+  "said": "Kiln ID Fan चे व्हायब्रेशन सध्या सहा पॉईंट नऊ चार मिलीमीटर पर सेकंद आहे. हे हाय अलार्म लिमिटच्या वर आहे."
+ },
+ {
+  "clip": "mr_vibration",
+  "lang": "mr-IN",
+  "snr_db": 0,
+  "pass": true,
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "KL2 ID fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 2148,
+  "interrupted": false,
+  "heard": "की नाही रिफन्सी व्हायब्रेशन किती आहे?",
+  "said": "Kiln-2 ID fan vibration six point six eight millimeter per second aahe. He high alarm limit pe jaada hai. Aapne bearing inspect kele hai ka?"
+ },
+ {
+  "clip": "hi_interrupt",
+  "lang": "hi-IN",
+  "snr_db": null,
+  "pass": true,
+  "kind": "interruption",
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1772,
+  "interrupted": true,
+  "heard": "kiln ID fan lo vibration ekkuvaga undi. Last time em chesaru?Ruko, pehle bearing temperature batao.",
+  "said": "Current vibration six point nine seven millimetreDE bearing temperature seventy-eight degrees Celsius, NDE bearing temperature fifty-eight degrees Celsius."
+ },
+ {
+  "clip": "hi_interrupt",
+  "lang": "hi-IN",
+  "snr_db": 5,
+  "pass": true,
+  "kind": "interruption",
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Kiln ID Fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1781,
+  "interrupted": true,
+  "heard": "కిల్ ఐడి ఫ్యాన్ లో వైబ్రేషన్ ఎక్కువగా ఉంది. లాస్ట్ టైం ఏం చేశారు?रुको, फैन की बेयरिंग टेम्परेचर बताओ।",
+  "said": "ప్రస్తుతం కిల్‌ ఐడి ఫ్యాన్ వైబ్రేషన్ 6.84 మిల్లీమీటర్DE बेयरिंग टेंपरेचर 78.1 डिग्री सेल्सियस और NDE बेयरिंग टेंपरेचर 58.3 डिग्री सेल्सियस है।"
+ },
+ {
+  "clip": "hi_interrupt",
+  "lang": "hi-IN",
+  "snr_db": 0,
+  "pass": true,
+  "kind": "interruption",
+  "calls": [
+   {
+    "name": "get_asset_status",
+    "args": {
+     "asset": "Kiln ID fan"
+    }
+   },
+   {
+    "name": "get_work_order_history",
+    "args": {
+     "asset": "Kiln ID fan"
+    }
+   }
+  ],
+  "calls_after_interrupt": [],
+  "first_audio_ms": 1847,
+  "interrupted": true,
+  "heard": "ఈ ఐడి ఫ్యాన్ లో వైబ్రేషన్ ఎక్కువగా ఉంది. లాస్ట్ టైం ఏం చేశారు?रुको, बेयरिंग टेम्परेचर बताओ।",
+  "said": "ప్రస్తుతం వైబ్రేషన్ సిక్స్ పాయింట్ ఎయిట్ టూ millimetreDE bearing temperature డెబ్బై ఏడు పాయింట్ తొమ్మిది డిగ్రీల సెల్సియస్, ఇంకా NDE bearing యాభై ఏడు పాయింట్ తొమ్మిది డిగ్రీల సెల్సియస్ ఉంది."
+ }
+]

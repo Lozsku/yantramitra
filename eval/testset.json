@@ -1,0 +1,17 @@
+{
+  "_note": "Spoken test set. Audio is generated with Cloud Text-to-Speech, then mixed with plant noise. Replace with real recordings in eval/audio/real/ when available.",
+  "clips": [
+    {"id": "te_vibration", "lang": "te-IN", "text": "కిల్న్ ఐడి ఫ్యాన్ లో వైబ్రేషన్ ఎక్కువగా ఉంది, లాస్ట్ టైమ్ ఏం చేశారు?", "expect_tools": ["get_asset_status", "search_knowledge", "get_work_order_history"], "expect_asset": "KL2-IDF-01"},
+    {"id": "hi_stock", "lang": "hi-IN", "text": "किल्न आईडी फैन के डीई बेयरिंग 22220 का स्टॉक है क्या?", "expect_tools": ["check_spare_stock"], "expect_part": "22220"},
+    {"id": "hinglish_temp", "lang": "hi-IN", "text": "Kiln ID fan ka bearing temperature kitna hai abhi?", "expect_tools": ["get_asset_status"], "expect_asset": "KL2-IDF-01"},
+    {"id": "te_history", "lang": "te-IN", "text": "రా మిల్ బ్యాగ్ హౌస్ ఫ్యాన్ హిస్టరీ చెప్పు", "expect_tools": ["get_work_order_history", "search_knowledge"], "expect_asset": "RM2-BHF-01"},
+    {"id": "hi_pump", "lang": "hi-IN", "text": "कोल मिल लूब ऑयल पंप का प्रेशर कम है, क्या करना चाहिए?", "expect_tools": ["get_asset_status", "search_knowledge"], "expect_asset": "CM2-PMP-02"},
+    {"id": "en_wo", "lang": "en-IN", "text": "Raise a work order to replace the DE bearing on the kiln two ID fan and reserve one bearing.", "expect_tools": ["propose_work_order"], "expect_asset": "KL2-IDF-01"},
+    {"id": "ta_cooler", "lang": "ta-IN", "text": "கூலர் ஃபேன் மூன்றின் வைப்ரேஷன் எவ்வளவு?", "expect_tools": ["get_asset_status"], "expect_asset": "CL2-CF-03"},
+    {"id": "mr_vibration", "lang": "mr-IN", "text": "किल्न आयडी फॅनचे व्हायब्रेशन किती आहे?", "expect_tools": ["get_asset_status"], "expect_asset": "KL2-IDF-01"}
+  ],
+  "interruptions": [
+    {"id": "hi_interrupt", "first": "te_vibration", "lang": "hi-IN", "text": "रुको, पहले बेयरिंग टेम्परेचर बताओ", "expect_tools": ["get_asset_status"], "expect_asset": "KL2-IDF-01"}
+  ],
+  "noise_snr_db": [null, 5, 0]
+}

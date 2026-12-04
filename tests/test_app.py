@@ -1,0 +1,208 @@
+"""Offline tests: maintenance API, confirm gate, retrieval, and the WebSocket loop with a fake Gemini Live session."""
+import asyncio
+import json
+import os
+import tempfile
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+os.environ["STORE"] = "sqlite"
+os.environ["SQLITE_PATH"] = tempfile.mktemp(suffix=".db")
+os.environ["GOOGLE_CLOUD_PROJECT"] = ""  # keyword retrieval only, no network
+
+from app import config, knowledge, live, plant, tools  # noqa: E402
+from app.main import app  # noqa: E402
+from app.store import reset_store_for_tests  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fresh_store(monkeypatch):
+    reset_store_for_tests(tempfile.mktemp(suffix=".db"))
+    from app import cmms
+    cmms.seed_if_empty()
+    client = TestClient(app)
+
+    # Route the ToolBox's HTTP calls to the in-process app instead of a network socket.
+    transport = httpx.ASGITransport(app=app)
+    real = httpx.AsyncClient
+
+    def fake_client(*a, **kw):
+        kw.pop("transport", None)
+        return real(*a, transport=transport, base_url="http://test", **kw)
+
+    monkeypatch.setattr(tools.httpx, "AsyncClient", fake_client)
+    monkeypatch.setattr(config, "CMMS_BASE_URL", "http://test/api/cmms")
+    yield client
+
+
+def test_asset_lookup_and_readings():
+    a = plant.find_asset("kiln 2 id fan lo vibration")
+    assert a and a["id"] == "KL2-IDF-01"
+    r = plant.readings("KL2-IDF-01")
+    assert r["values"]["vibration_mm_s"] > 4.5
+    assert any(al["tag"] == "vibration_mm_s" for al in r["active_alarms"])
+
+
+def test_knowledge_finds_troubleshooting_and_history():
+    hits = knowledge.search("fan high vibration bearing temperature what to do", "KL2-IDF-01", use_embeddings=False)
+    ids = [h["source"] for h in hits]
+    assert "MAN-IDF-01 §6.3" in ids
+    assert any(h["source"].startswith("WO-") or h["source"].startswith("SHIFT") or h["source"].startswith("MAN") for h in hits)
+
+
+def test_maintenance_api_requires_key(fresh_store):
+    r = fresh_store.post("/api/cmms/work-orders", json={"asset_id": "KL2-IDF-01", "problem": "x", "action": "y"})
+    assert r.status_code == 401
+
+
+def test_confirm_gate_blocks_same_turn_then_creates_and_verifies(fresh_store):
+    async def flow():
+        tb = tools.ToolBox()
+        tb.note_user_turn()
+        p = await tb.run("propose_work_order", {"asset": "kiln 2 id fan", "problem": "vibration 7 mm/s, DE bearing 78 C rising",
+                                                "action": "replace DE bearing", "priority": "P1", "spare_part": "22220 E", "spare_qty": 1, "language": "te"})
+        assert p["status"] == "DRAFT_NOT_CREATED"
+        blocked = await tb.run("confirm_action", {"draft_id": p["draft_id"]})
+        assert "BLOCKED" in blocked["error"]
+        tb.note_user_turn()  # technician says "avunu"
+        done = await tb.run("confirm_action", {"draft_id": p["draft_id"]})
+        assert done["status"] == "DONE" and done["verified"] is True
+        assert done["record"]["reserved"]["part_no"] == "22220 E"
+        return done["record"]["id"]
+
+    wo_id = asyncio.run(flow())
+    wo = fresh_store.get(f"/api/cmms/work-orders/{wo_id}").json()
+    assert wo["status"] == "OPEN" and wo["language"] == "te"
+    sp = fresh_store.get("/api/cmms/spares/22220 E").json()
+    assert sp["reserved"] == 1
+
+
+def test_permit_needs_human_approval(fresh_store):
+    async def flow():
+        tb = tools.ToolBox()
+        tb.note_user_turn()
+        p = await tb.run("propose_permit", {"asset": "KL2-IDF-01", "work": "bearing replacement"})
+        tb.note_user_turn()
+        return await tb.run("confirm_action", {"draft_id": p["draft_id"]})
+
+    r = asyncio.run(flow())
+    assert r["record"]["status"] == "PENDING_APPROVAL"
+    ok = fresh_store.post(f"/api/cmms/permits/{r['record']['id']}/approve").json()
+    assert ok["status"] == "APPROVED"
+
+
+def test_out_of_stock_is_refused(fresh_store):
+    async def flow():
+        tb = tools.ToolBox()
+        tb.note_user_turn()
+        p = await tb.run("propose_work_order", {"asset": "lube oil pump", "problem": "low pressure", "action": "replace strainer",
+                                                "spare_part": "STR-40", "spare_qty": 1})
+        tb.note_user_turn()
+        return await tb.run("confirm_action", {"draft_id": p["draft_id"]})
+
+    r = asyncio.run(flow())
+    assert "409" in r["error"]
+
+
+# ---------- WebSocket loop with a fake Gemini Live session ----------
+from google.genai import types  # noqa: E402
+
+
+class FakeSession:
+    """Plays a scripted conversation: greeting, user speech, tool call, spoken answer, interruption."""
+
+    def __init__(self):
+        self.audio_in = 0
+        self.tool_responses = []
+        self.client_content = []
+        self._q = asyncio.Queue()
+
+    async def send_client_content(self, turns=None, turn_complete=True):
+        self.client_content.append(turns)
+        if len(self.client_content) == 1:
+            await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(
+                model_turn=types.Content(parts=[types.Part(inline_data=types.Blob(data=b"\x00\x01" * 240, mime_type="audio/pcm"))]),
+                output_transcription=types.Transcription(text="Namaste, which machine?"), turn_complete=True)))
+
+    async def send_realtime_input(self, audio=None, audio_stream_end=None, **kw):
+        self.audio_in += 1
+        if self.audio_in == 3:
+            await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(
+                input_transcription=types.Transcription(text="Kiln ID fan lo vibration ekkuva undi", language_code="te"))))
+            await self._q.put(types.LiveServerMessage(tool_call=types.LiveServerToolCall(function_calls=[
+                types.FunctionCall(id="c1", name="get_asset_status", args={"asset": "kiln 2 id fan"})])))
+
+    async def send_tool_response(self, function_responses=None):
+        self.tool_responses.append(function_responses)
+        await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(
+            model_turn=types.Content(parts=[types.Part(inline_data=types.Blob(data=b"\x00\x02" * 240, mime_type="audio/pcm"))]),
+            output_transcription=types.Transcription(text="Vibration 6.8, limit 4.5."))))
+        await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(interrupted=True)))
+        await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(turn_complete=True)))
+        await self._q.put(None)
+
+    async def receive(self):
+        while True:
+            m = await self._q.get()
+            if m is None:
+                await asyncio.sleep(3600)
+            yield m
+            if m.server_content and m.server_content.turn_complete:
+                return
+
+
+class FakeClient:
+    def __init__(self):
+        self.session = FakeSession()
+        outer = self
+
+        class _Live:
+            def connect(self, model, config):
+                class _Ctx:
+                    async def __aenter__(self_inner):
+                        return outer.session
+
+                    async def __aexit__(self_inner, *a):
+                        return False
+                return _Ctx()
+
+        class _Aio:
+            live = _Live()
+
+        self.aio = _Aio()
+
+
+def test_websocket_voice_loop(fresh_store, monkeypatch):
+    fake = FakeClient()
+    monkeypatch.setattr(live, "make_client", lambda: fake)
+    orig = live.run_session
+
+    async def patched(ws, ip, client_factory=None):
+        return await orig(ws, ip, client_factory=lambda: fake)
+
+    monkeypatch.setattr("app.main.run_session", patched)
+    events, audio = [], 0
+    with fresh_store.websocket_connect("/ws") as ws:
+        for _ in range(5):
+            ws.send_bytes(b"\x00\x00" * 320)
+        while True:
+            m = ws.receive()
+            if m.get("bytes"):
+                audio += 1
+                continue
+            ev = json.loads(m["text"])
+            events.append(ev["type"])
+            if ev["type"] == "turn_complete" and "interrupted" in events:
+                break
+    assert "ready" in events and "tool_call" in events and "tool_result" in events and "interrupted" in events
+    assert "latency" in events
+    assert audio >= 2
+    assert fake.session.tool_responses and fake.session.tool_responses[0][0].response["asset_id"] == "KL2-IDF-01"
+
+
+def test_live_config_builds():
+    cfg = live.build_config()
+    names = [f.name for f in cfg.tools[0].function_declarations]
+    assert "confirm_action" in names and cfg.input_audio_transcription is not None

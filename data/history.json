@@ -1,0 +1,18 @@
+{
+  "_note": "Synthetic maintenance history for the demo plant.",
+  "work_orders": [
+    {"id": "WO-48213", "asset_id": "KL2-IDF-01", "date": "2026-03-14", "problem": "High vibration 6.8 mm/s", "cause": "Clinker build-up on impeller", "action": "Impeller cleaned and trim balanced", "downtime_h": 5, "status": "closed"},
+    {"id": "WO-46102", "asset_id": "KL2-IDF-01", "date": "2025-11-02", "problem": "DE bearing temperature 84 C", "cause": "Bearing outer race spalling", "action": "Replaced DE bearing 22220 E", "downtime_h": 8, "status": "closed"},
+    {"id": "WO-44877", "asset_id": "KL2-IDF-01", "date": "2025-07-19", "problem": "Routine greasing", "cause": "PM", "action": "Re-greased DE and NDE bearings", "downtime_h": 0, "status": "closed"},
+    {"id": "WO-47730", "asset_id": "RM2-BHF-01", "date": "2026-02-08", "problem": "Vibration 5.1 mm/s", "cause": "Loose foundation bolt", "action": "Re-torqued foundation bolts", "downtime_h": 2, "status": "closed"},
+    {"id": "WO-48890", "asset_id": "CL2-CF-03", "date": "2026-05-21", "problem": "Motor tripping on overload", "cause": "Inlet damper stuck at 100 percent", "action": "Freed damper linkage", "downtime_h": 1, "status": "closed"},
+    {"id": "WO-49011", "asset_id": "CM2-PMP-02", "date": "2026-06-30", "problem": "Lube oil pressure 1.3 bar", "cause": "Choked suction strainer", "action": "Cleaned strainer, switched back from standby", "downtime_h": 0, "status": "closed"}
+  ],
+  "spares": [
+    {"part_no": "22220 E", "description": "Spherical roller bearing 22220 E (ID fan DE)", "store": "Store B, rack 4", "qty": 2, "reserved": 0},
+    {"part_no": "H320", "description": "Adapter sleeve H320", "store": "Store B, rack 4", "qty": 3, "reserved": 0},
+    {"part_no": "22218 E", "description": "Spherical roller bearing 22218 E (ID fan NDE)", "store": "Store B, rack 4", "qty": 1, "reserved": 0},
+    {"part_no": "LCG-2", "description": "Lithium complex grease, 18 kg drum", "store": "Lube room", "qty": 6, "reserved": 0},
+    {"part_no": "STR-40", "description": "Suction strainer element, lube oil pump", "store": "Store A, rack 2", "qty": 0, "reserved": 0}
+  ]
+}

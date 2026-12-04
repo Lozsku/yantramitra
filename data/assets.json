@@ -1,0 +1,50 @@
+{
+  "_note": "Synthetic demo plant. Asset tags, readings and history are made up for the prototype.",
+  "plant": "Demo Cement Works, Line 2 (5,000 TPD clinker)",
+  "assets": [
+    {
+      "id": "KL2-IDF-01",
+      "name": "Kiln-2 ID fan",
+      "aliases": ["kiln 2 id fan", "id fan", "kiln id fan", "induced draft fan", "kiln fan"],
+      "area": "Kiln-2",
+      "type": "centrifugal fan",
+      "motor_kw": 2200,
+      "criticality": "A",
+      "manual": "MAN-IDF-01",
+      "limits": {"vibration_mm_s": {"alarm": 4.5, "trip": 7.1}, "de_bearing_temp_c": {"alarm": 80, "trip": 90}, "nde_bearing_temp_c": {"alarm": 80, "trip": 90}}
+    },
+    {
+      "id": "RM2-BHF-01",
+      "name": "Raw mill bag house fan",
+      "aliases": ["raw mill fan", "bag house fan", "bag filter fan", "rm fan"],
+      "area": "Raw mill-2",
+      "type": "centrifugal fan",
+      "motor_kw": 1500,
+      "criticality": "A",
+      "manual": "MAN-IDF-01",
+      "limits": {"vibration_mm_s": {"alarm": 4.5, "trip": 7.1}, "de_bearing_temp_c": {"alarm": 80, "trip": 90}, "nde_bearing_temp_c": {"alarm": 80, "trip": 90}}
+    },
+    {
+      "id": "CL2-CF-03",
+      "name": "Cooler fan 3",
+      "aliases": ["cooler fan", "cooler fan 3", "clinker cooler fan"],
+      "area": "Clinker cooler-2",
+      "type": "centrifugal fan",
+      "motor_kw": 315,
+      "criticality": "B",
+      "manual": "MAN-IDF-01",
+      "limits": {"vibration_mm_s": {"alarm": 4.5, "trip": 7.1}, "de_bearing_temp_c": {"alarm": 80, "trip": 90}, "nde_bearing_temp_c": {"alarm": 80, "trip": 90}}
+    },
+    {
+      "id": "CM2-PMP-02",
+      "name": "Coal mill lube oil pump 2",
+      "aliases": ["coal mill pump", "lube oil pump", "lube pump"],
+      "area": "Coal mill-2",
+      "type": "gear pump",
+      "motor_kw": 7.5,
+      "criticality": "B",
+      "manual": "MAN-LOP-02",
+      "limits": {"pressure_bar": {"alarm_low": 1.5, "trip_low": 1.0}, "oil_temp_c": {"alarm": 60, "trip": 70}}
+    }
+  ]
+}

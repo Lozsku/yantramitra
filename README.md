@@ -1,0 +1,71 @@
+# YantraMitra
+
+**A hands-free voice co-pilot for plant maintenance technicians.** Ask in Telugu, Hindi, Tamil, Marathi or English (mixed speech is fine), get an answer from the plant's own manuals, past work orders and live sensor data, and get the work order done after a spoken read-back.
+
+Built for *Build with Google Gemini* (Hack2skill), PS 01: Voice-Powered Enterprise Knowledge & Decision Agent.
+
+> Plant data, manuals and history in this repo are **synthetic**, written for the demo.
+
+## What it does
+
+A technician at a noisy kiln fan says *"Kiln ID fan lo vibration ekkuva undi, last time em chesaru?"*
+
+1. **Gemini Live API** hears the code-mixed speech (native audio, barge-in supported).
+2. The agent calls tools: live readings and alarms, the troubleshooting manual, past work orders.
+3. It answers in Telugu, naming its sources (manual section 6.3, WO-48213).
+4. *"Work order bana do"* → it drafts the work order and **reads it back**.
+5. Only after the technician says yes does it **execute** against the maintenance API, then **verifies** by reading the record back before saying it is done.
+6. Jobs that need isolation become a **permit request** that a person approves on the supervisor board.
+
+## Architecture
+
+```
+Browser (mic 16 kHz PCM) ──WebSocket──► Cloud Run: FastAPI
+                                          │  live.py  ── Gemini Live API (gemini-3.8-live, Vertex AI)
+                                          │  tools.py ── confirm → execute → verify gate
+                                          │     ├─ plant.py      live readings + alarms (historian, simulated)
+                                          │     ├─ knowledge.py  manuals / SOPs / shift logs / past WOs
+                                          │     │                 (keyword + multilingual Gemini embeddings)
+                                          │     └─ HTTP ──► Maintenance API (/api/cmms, Firestore)
+                                          │                   work orders · spares · permits
+                                          └─ /board  supervisor view + permit approval
+```
+
+* The maintenance system is a **real, persistent REST API** (Firestore-backed, `X-API-Key` on writes, OpenAPI docs at `/docs`). The agent reaches it over HTTP through `CMMS_BASE_URL`, so pointing it at an SAP PM or Maximo adapter is a configuration change.
+* The confirm gate is enforced **in code**, not only in the prompt: `confirm_action` is refused until the technician has spoken again after the read-back.
+* `textagent.py` exposes the same read-only tools to Gemini Flash for engineers typing questions; this is the agent intended for Gemini Enterprise (see `docs/GEMINI_ENTERPRISE.md`).
+
+## Run locally
+
+```bash
+pip install -r requirements.txt
+gcloud auth application-default login
+GOOGLE_CLOUD_PROJECT=<project> uvicorn app.main:app --port 8080
+# open http://localhost:8080  (Chrome, headset recommended)
+pytest -q   # offline tests, including the WebSocket loop with a fake Live session
+```
+
+## Deploy (Cloud Shell)
+
+```bash
+PROJECT_ID=<project> BILLING_ACCOUNT=<id> ./scripts/setup_cost_guard.sh   # first: budget + automatic billing cut-off
+PROJECT_ID=<project> ./scripts/deploy.sh
+```
+
+## Voice evaluation (noise, languages, interruptions)
+
+```bash
+python eval/make_audio.py                       # TTS test set + plant-noise mixes (clean, 5 dB, 0 dB SNR)
+CMMS_BASE_URL=https://<service>/api/cmms GOOGLE_CLOUD_PROJECT=<project> python -m eval.run_eval
+cat eval/out/report.md
+```
+
+Put a real plant-floor recording at `eval/audio/plant_noise.wav` (16 kHz mono) to replace the synthetic noise.
+
+## Cost safety
+
+See `docs/COSTS.md`: a project-only budget on gross cost with an automatic billing cut-off, Cloud Run capped at one instance with scale-to-zero, 5-minute sessions, a daily voice-minute cap and a one-command pause switch.
+
+## License
+
+MIT

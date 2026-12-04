@@ -1,0 +1,21 @@
+{
+  "_note": "Synthetic knowledge base written for this prototype. Not copied from any manufacturer manual.",
+  "documents": [
+    {"id": "MAN-IDF-01 §6.1", "title": "ID fan manual: vibration limits", "asset_type": "centrifugal fan", "lang": "en",
+     "text": "Overall vibration velocity on fan bearings: normal below 2.8 mm/s, alarm at 4.5 mm/s, trip at 7.1 mm/s (ISO 10816 class III style limits for this plant). If vibration is above alarm, check bearing temperatures and trend over the last 6 hours before any intervention."},
+    {"id": "MAN-IDF-01 §6.3", "title": "ID fan manual: high vibration troubleshooting", "asset_type": "centrifugal fan", "lang": "en",
+     "text": "High vibration with a steady 1x running speed component usually means rotor imbalance from dust or clinker build-up on the impeller blades. Rising drive-end (DE) bearing temperature together with high vibration points to bearing damage. Step 1: check DE and NDE bearing temperatures. Step 2: if bearing temperature is normal and steady, plan impeller cleaning and re-balancing at the next stop. Step 3: if DE bearing temperature is above 75 C and rising, plan bearing inspection and replacement; do not run beyond trip limits."},
+    {"id": "MAN-IDF-01 §7.2", "title": "ID fan manual: bearing replacement", "asset_type": "centrifugal fan", "lang": "en",
+     "text": "DE bearing for the Kiln-2 ID fan is a spherical roller bearing 22220 E with adapter sleeve H320. Replacement needs fan stop, isolation and lockout (LOTO) of the 2.2 MW motor, and a permit to work. Typical job time: 6 to 8 hours with a crew of 3. Re-grease the NDE bearing during the same stop."},
+    {"id": "MAN-IDF-01 §8.1", "title": "ID fan manual: impeller cleaning", "asset_type": "centrifugal fan", "lang": "en",
+     "text": "Impeller build-up is removed with water jet or pneumatic scaler during a planned kiln stop. After cleaning, perform a trim balance; target residual vibration below 2.8 mm/s. Job time: 4 hours with a crew of 2. Requires confined space permit and LOTO."},
+    {"id": "SOP-LOTO-03", "title": "SOP: lockout tagout for HT motors", "asset_type": "any", "lang": "en",
+     "text": "Any work on a running machine above 1 kV needs a permit to work approved by the shift in-charge, electrical isolation by an authorised electrician, lock and tag on the breaker, and a zero-energy check. Never bypass interlocks. The voice agent may request a permit but cannot approve one."},
+    {"id": "SOP-GREASE-07", "title": "SOP: fan bearing greasing", "asset_type": "centrifugal fan", "lang": "en",
+     "text": "Fan bearings are re-greased every 500 running hours with lithium complex grease, 40 g per bearing. Over-greasing raises bearing temperature for 1 to 2 hours; a short temperature rise right after greasing is normal."},
+    {"id": "MAN-LOP-02 §4.2", "title": "Lube oil pump manual: low pressure", "asset_type": "gear pump", "lang": "en",
+     "text": "Low lube oil pressure: check suction strainer for choking, oil level in tank, and relief valve setting (2.5 bar). Switch to standby pump if pressure falls below 1.5 bar. Clean strainer during the next coal mill stop."},
+    {"id": "SHIFT-LOG-2026-03-14", "title": "Shift log note (translated from Telugu)", "asset_type": "centrifugal fan", "lang": "te",
+     "text": "Kiln-2 ID fan vibration 6.8 mm/s, DE bearing 62 C steady. Senior fitter found heavy clinker build-up on impeller. Cleaned and trim balanced during kiln stop. Vibration came down to 2.1 mm/s."}
+  ]
+}
