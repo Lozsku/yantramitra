@@ -33,7 +33,7 @@ gcloud run deploy "$SERVICE" --source . --region "$REGION" --service-account "$S
   --allow-unauthenticated \
   --min-instances 0 --max-instances 1 --concurrency 20 --cpu 1 --memory 512Mi \
   --timeout 3600 --session-affinity --no-cpu-boost \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT_ID},STORE=firestore,CMMS_API_KEY=${CMMS_KEY},LIVE_MODEL=${LIVE_MODEL:-gemini-3.8-live},LIVE_LOCATION=${LIVE_LOCATION:-us},TEXT_MODEL=${TEXT_MODEL:-gemini-3.8-flash},MAX_SESSION_SECONDS=300,MAX_CONCURRENT_SESSIONS=3,DAILY_VOICE_MINUTES=120,GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-8567287533-8fc2siqoadnpe84s7lv3ej2ghg4u7enf.apps.googleusercontent.com},MEMORY_HOURS=${MEMORY_HOURS:-12}" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT_ID},STORE=firestore,CMMS_API_KEY=${CMMS_KEY},LIVE_MODEL=${LIVE_MODEL:-gemini-3.8-live},LIVE_LOCATION=${LIVE_LOCATION:-us},TEXT_MODEL=${TEXT_MODEL:-gemini-3.8-flash},MAX_SESSION_SECONDS=300,MAX_CONCURRENT_SESSIONS=3,DAILY_VOICE_MINUTES=120,GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-8567287533-8fc2siqoadnpe84s7lv3ej2ghg4u7enf.apps.googleusercontent.com},MEMORY_HOURS=${MEMORY_HOURS:-12},ALLOWED_DOMAIN=${ALLOWED_DOMAIN:-},LIVE_ASR_HINTS=${LIVE_ASR_HINTS:-1}" \
   --quiet
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')

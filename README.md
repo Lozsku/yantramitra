@@ -14,6 +14,7 @@ Built for *Build with Google Gemini* (Hack2skill), PS 01: Voice-Powered Enterpri
 
 * [How it is built](docs/IMPLEMENTATION.md): architecture, voice turn sequence, Confirm-Execute-Verify, maintenance API, retrieval, reconnects, deployment, with diagrams and screenshots
 * [Voice evaluation](docs/EVALUATION.md): languages, interruptions and plant noise, method and results
+* [Making changes and deploying](docs/DEVELOPING.md): where everything lives, how to test, deploy, roll back and read logs
 * [Cost safety](docs/COSTS.md) and [Gemini Enterprise plan](docs/GEMINI_ENTERPRISE.md)
 
 ## Results
