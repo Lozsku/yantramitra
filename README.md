@@ -8,7 +8,7 @@ Built for *Build with Google Gemini* (Hack2skill), PS 01: Voice-Powered Enterpri
 
 **Try it:** https://yantramitra-8567287533.asia-south1.run.app (supervisor board at `/board`, API docs at `/docs`)
 
-![YantraMitra: Telugu question, sources, verified work order](docs/images/02_work_order_verified.jpg)
+<p align="center"><img src="docs/images/02_work_order_verified.jpg" alt="YantraMitra: Telugu question, sources, verified work order" width="760"></p>
 
 ## Documentation
 

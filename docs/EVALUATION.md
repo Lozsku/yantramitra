@@ -15,7 +15,7 @@ Raw results: [`eval/out/report.md`](../eval/out/report.md) and [`eval/out/result
 | Interruptions handled | 3 of 3 |
 | Median time from end of speech to first spoken word | 1.8 s |
 
-![Runs passed by noise level](diagrams/eval_by_noise.png)
+<p align="center"><img src="diagrams/eval_by_noise.png" alt="Runs passed by noise level" width="486"></p>
 
 ## What we tested
 
@@ -39,7 +39,7 @@ Each clip is played in three conditions: clean, 5 dB SNR and 0 dB SNR, so 27 run
 
 ## How the test works
 
-![How the voice test runs](diagrams/eval_pipeline.png)
+<p align="center"><img src="diagrams/eval_pipeline.png" alt="How the voice test runs" width="842"></p>
 
 1. **Speech.** `eval/make_audio.py` turns each utterance into speech with Google Cloud Text-to-Speech in the matching Indian voice.
 2. **Noise.** The same script mixes the speech with plant noise. Without a recording it synthesises cement plant floor noise: a fan blade-pass tone around 118 Hz, motor hum at 100, 150 and 300 Hz, low rumble, random metal impacts and hiss. The noise starts 0.6 s before the speech and runs 1.6 s after it, so the agent has to find the speech inside continuous noise.
@@ -86,7 +86,7 @@ The first run (before the fix) scored 7 of 9 clean, 9 of 9 at 5 dB and 7 of 9 at
 
 We changed `plant.find_asset()` to fall back to fuzzy matching on letters only, and when nothing matches, to return the list of known machines with a hint to ask the technician. We also told the agent to check status and knowledge whenever a symptom is described.
 
-![Before and after the machine-name fix](diagrams/eval_before_after.png)
+<p align="center"><img src="diagrams/eval_before_after.png" alt="Before and after the machine-name fix" width="668"></p>
 
 | Run | Clean | 5 dB | 0 dB | Total |
 |---|---|---|---|---|

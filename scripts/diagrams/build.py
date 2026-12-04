@@ -6,7 +6,6 @@ OUT = "out/"  # copy results to docs/diagrams/
 
 def architecture():
     s = Scene(11)
-    s.text(40, 0, "YantraMitra architecture", fs=30)
     # people
     s.box(30, 130, 220, 100, "Supervisor", fill="yellow", sub="/board in the\ncontrol room")
     s.box(30, 380, 220, 120, "Technician", fill="yellow", sub="browser on a phone\nmic 16 kHz, speaker 24 kHz", sub_fs=14)
@@ -75,7 +74,6 @@ def voice_turn():
 
 def confirm_flow():
     s = Scene(13)
-    s.text(30, -40, "Confirm, Execute, Verify: enforced in code", fs=28)
     s.box(30, 120, 220, 100, "Technician asks\nfor an action", fill="yellow")
     s.box(320, 120, 220, 100, "Drafted", fill="orange", sub="propose_*: read-back\nspoken, nothing written")
     s.box(640, 120, 220, 100, "Executing", fill="blue", sub="POST to the\nmaintenance API")
@@ -99,7 +97,6 @@ def confirm_flow():
 
 def retrieval():
     s = Scene(14)
-    s.text(30, 0, "Knowledge search", fs=28)
     s.box(30, 130, 240, 110, "Query from Gemini", fill="violet", sub="\"vibration impeller\nkiln ID fan\"")
     s.box(340, 60, 270, 110, "Keyword score", fill="white", sub="tokens + plant synonyms\n(vib, kampan: vibration)")
     s.box(340, 210, 270, 110, "Embedding score", fill="white", sub="gemini-embedding-001\nmultilingual")
@@ -116,7 +113,6 @@ def retrieval():
 
 def asset_lookup():
     s = Scene(15)
-    s.text(30, 0, "Finding the machine in noisy speech", fs=28)
     s.box(110, 70, 340, 80, "Spoken machine name", fill="yellow", sub="\"Ramul Bhaag House fan\"")
     ds = [("Exact asset ID?", "RM2-BHF-01"), ("Alias in the text?", "\"raw mill fan\""), ("Fuzzy match?", "letters only,\nratio >= 0.6")]
     ys = [190, 380, 570]
@@ -156,7 +152,6 @@ def reconnect():
 
 def deployment():
     s = Scene(17)
-    s.text(30, 0, "Deployment on Google Cloud", fs=28)
     s.box(20, 60, 1200, 520, "Project yantramitra-516713", fill="#f8f9fa", stroke="teal", style="dashed", title_top=True)
     s.box(60, 130, 280, 90, "Cloud Build", fill="white", sub="gcloud run deploy --source")
     s.box(420, 120, 340, 150, "Cloud Run: yantramitra", fill="blue", sub="asia-south1, min 0, max 1\nconcurrency 20, timeout 3600 s\nsession affinity", fs=19)
@@ -196,7 +191,6 @@ def kill_switch():
 
 def eval_pipeline():
     s = Scene(19)
-    s.text(30, 0, "How the voice test runs", fs=28)
     row1 = [("testset.json", "9 utterances\n5 languages", "white"), ("Cloud TTS", "te, hi, ta, mr,\nen-IN voices", "white"),
             ("Mix with noise", "clean, 5 dB, 0 dB\nnoise before + after", "orange"), ("Stream in real time", "40 ms frames\nfresh Live session", "blue")]
     row2 = [("Gemini Live", "same config, prompt\nand tools as the app", "violet"), ("Record", "heard, tool calls,\nlatency, interruption", "white"),

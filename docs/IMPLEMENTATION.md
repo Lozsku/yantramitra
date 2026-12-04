@@ -47,7 +47,7 @@ The agent reads the live readings, finds the manual section and the past work or
 
 Everything runs as one container on Cloud Run. Gemini models are reached through Vertex AI. Persistent maintenance records live in Firestore.
 
-![System architecture](diagrams/architecture.png)
+<p align="center"><img src="diagrams/architecture.png" alt="System architecture" width="860"></p>
 
 Design choices worth calling out:
 
@@ -59,7 +59,7 @@ Design choices worth calling out:
 
 This is the full path of one question and one confirmed action.
 
-![One voice turn, from question to verified work order](diagrams/voice_turn.png)
+<p align="center"><img src="diagrams/voice_turn.png" alt="One voice turn, from question to verified work order" width="760"></p>
 
 Things to notice:
 
@@ -113,7 +113,7 @@ Every result goes back to Gemini as structured JSON, and a copy goes to the brow
 
 The idea round promised that the agent would never act without a spoken yes. A rule in the prompt is not enough for that: a model can still call a write tool in the same breath as proposing it. So the rule is enforced in code.
 
-![Confirm, Execute, Verify flow](diagrams/confirm_execute_verify.png)
+<p align="center"><img src="diagrams/confirm_execute_verify.png" alt="Confirm, Execute, Verify flow" width="855"></p>
 
 How it works in `app/tools.py`:
 
@@ -147,7 +147,7 @@ Storage is pluggable (`app/store.py`): Firestore in production, SQLite for local
 
 Because the agent reaches this API only over HTTP, a real deployment would put an adapter with the same contract in front of SAP PM or Maximo and change `CMMS_BASE_URL`.
 
-![Supervisor board](images/04_supervisor_board.jpg)
+<p align="center"><img src="images/04_supervisor_board.jpg" alt="Supervisor board" width="760"></p>
 
 *The supervisor board reads the same API every 3 seconds: the permit the agent raised waits for approval, the new work orders are open, and the bearing shows as reserved in stores.*
 
@@ -155,7 +155,7 @@ Because the agent reaches this API only over HTTP, a real deployment would put a
 
 `app/knowledge.py` searches manual sections, SOPs, shift logs and every past work order (turned into a short text record).
 
-![Knowledge search flow](diagrams/knowledge_search.png)
+<p align="center"><img src="diagrams/knowledge_search.png" alt="Knowledge search flow" width="860"></p>
 
 * **Keyword scoring always works,** even offline, and includes a small synonym list for plant words people actually say.
 * **Embeddings are added when Vertex AI is reachable,** so a Telugu or Hindi query can still land on an English manual page.
@@ -168,7 +168,7 @@ In production this same tool would query Gemini Enterprise data stores over the 
 
 The first evaluation run showed one clear failure: in noise, Gemini heard "Raw Mill Bag House fan" as "Ramul Bhaag House fan", and the exact-match lookup found nothing. `app/plant.py: find_asset()` now tries three steps:
 
-![Finding the machine in noisy speech](diagrams/asset_lookup.png)
+<p align="center"><img src="diagrams/asset_lookup.png" alt="Finding the machine in noisy speech" width="626"></p>
 
 When nothing matches, the tool returns the list of known machines and a hint to ask, so the agent asks "which machine?" instead of guessing. After this fix, the failing clip passed in clean speech and at 0 dB. At 5 dB, the agent asked which machine instead of guessing, which the test counts as a miss.
 
@@ -178,7 +178,7 @@ During testing, the Gemini Live service once closed the connection with error 10
 
 `app/live.py` now recovers without the technician noticing much:
 
-![Recovering from a dropped Gemini connection](diagrams/reconnect.png)
+<p align="center"><img src="diagrams/reconnect.png" alt="Recovering from a dropped Gemini connection" width="677"></p>
 
 * A rolling `History` keeps the last 12 transcript lines and tool results for the session.
 * Only connection errors are retried (1006, 1011, connection closed, unavailable), up to `LIVE_RECONNECTS` times (default 2), within the same 5 minute session budget.
@@ -194,13 +194,13 @@ During testing, the Gemini Live service once closed the connection with error 10
 * **Typing mode** opens a session without a microphone, which helps for demos and noisy video calls.
 * **Panels:** live readings for the machine being discussed, the conversation, sources used, an agent actions log with tool timings, the confirm card, and latency and token counters.
 
-![Permit requested](images/03_permit_requested.jpg)
+<p align="center"><img src="images/03_permit_requested.jpg" alt="Permit requested" width="760"></p>
 
 *Typing mode: the agent drafts a permit for WO-51878, reads it back, and after "Haan, bhejo" sends PTW-1192 for supervisor approval.*
 
 ## 12. Deployment on Google Cloud
 
-![Deployment on Google Cloud](diagrams/deployment.png)
+<p align="center"><img src="diagrams/deployment.png" alt="Deployment on Google Cloud" width="980"></p>
 
 * `scripts/setup_cost_guard.sh` runs first: it creates the budget, the Pub/Sub topic and the billing cut-off function.
 * `scripts/deploy.sh` builds the image from source with Cloud Build (`gcloud run deploy --source`), creates the service account with only the roles it needs, and deploys to Cloud Run with the limits above. IAM bindings are retried because new service accounts take a few seconds to appear.
@@ -219,7 +219,7 @@ During testing, the Gemini Live service once closed the connection with error 10
 | Voice minutes per day | `app/guard.py` | 120 for the whole service |
 | Pause switch | env var | `SERVICE_ENABLED=0` |
 
-![Budget kill switch](diagrams/kill_switch.png)
+<p align="center"><img src="diagrams/kill_switch.png" alt="Budget kill switch" width="980"></p>
 
 Details are in [COSTS.md](COSTS.md).
 
