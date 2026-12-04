@@ -6,6 +6,8 @@ This document explains how the prototype works, end to end: what each part does,
 **Supervisor board:** https://yantramitra-8567287533.asia-south1.run.app/board
 **Maintenance API docs (OpenAPI):** https://yantramitra-8567287533.asia-south1.run.app/docs
 
+> Diagrams are drawn in Excalidraw. The editable `.excalidraw` sources sit next to each image in [`docs/diagrams/`](diagrams/), and [`scripts/diagrams/`](../scripts/diagrams/) regenerates them.
+
 > Plant data in this repo (asset readings, manuals, SOPs, past work orders) is synthetic and written for the demo. The maintenance API, the voice pipeline and the confirm gate are real and running.
 
 ## Contents
@@ -45,47 +47,7 @@ The agent reads the live readings, finds the manual section and the past work or
 
 Everything runs as one container on Cloud Run. Gemini models are reached through Vertex AI. Persistent maintenance records live in Firestore.
 
-```mermaid
-flowchart LR
-    subgraph Floor["Plant floor"]
-        T["Technician<br/>phone or laptop browser<br/>mic 16 kHz PCM, speaker 24 kHz"]
-    end
-    subgraph Office["Control room"]
-        S["Supervisor<br/>/board"]
-    end
-
-    subgraph CR["Cloud Run service: yantramitra (asia-south1)"]
-        direction TB
-        WS["/ws WebSocket bridge<br/>app/live.py"]
-        TB["ToolBox + confirm gate<br/>app/tools.py"]
-        PL["Plant readings and alarms<br/>app/plant.py"]
-        KN["Hybrid knowledge search<br/>app/knowledge.py"]
-        API["Maintenance REST API<br/>/api/cmms (app/cmms.py)"]
-        TXT["/api/chat text agent<br/>app/textagent.py"]
-        G["Usage guard and kill switch<br/>app/guard.py"]
-    end
-
-    subgraph VX["Vertex AI"]
-        LIVE["Gemini Live API<br/>gemini-3.8-live<br/>native audio"]
-        FLASH["Gemini Flash<br/>gemini-3.8-flash"]
-        EMB["gemini-embedding-001"]
-    end
-
-    FS[("Firestore<br/>work orders, spares,<br/>permits, counters")]
-
-    T <-->|"audio + JSON events"| WS
-    WS <-->|"bidirectional stream"| LIVE
-    WS --> TB
-    TB --> PL
-    TB --> KN
-    KN -.->|"query embeddings"| EMB
-    TB -->|"HTTP + X-API-Key"| API
-    API <--> FS
-    S <-->|"poll every 3 s, approve"| API
-    TXT --> FLASH
-    TXT --> TB
-    WS --> G
-```
+![System architecture](diagrams/architecture.png)
 
 Design choices worth calling out:
 
@@ -97,52 +59,7 @@ Design choices worth calling out:
 
 This is the full path of one question and one confirmed action.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Tech as Technician
-    participant B as Browser (app.js)
-    participant L as live.py
-    participant G as Gemini Live API
-    participant T as ToolBox (tools.py)
-    participant M as Maintenance API
-    participant F as Firestore
-
-    Tech->>B: taps mic
-    B->>L: open /ws
-    L->>L: guard.try_start(ip)
-    L->>G: connect(config: tools, VAD, transcription)
-    L->>G: greeting prompt
-    G-->>B: "Namaste, which machine?" (audio + transcript)
-
-    Tech->>B: "Kiln ID fan lo vibration ekkuva undi..."
-    B->>L: PCM16 frames every 40 ms
-    L->>G: send_realtime_input(audio)
-    G-->>L: input transcription (te)
-    G-->>L: tool_call get_asset_status("kiln id fan")
-    L->>T: run tool
-    T-->>L: vibration 6.6 mm/s, DE bearing 77 C, 1 alarm
-    G-->>L: tool_call get_work_order_history
-    L->>T: run tool
-    T-->>L: WO-48213, WO-46102
-    L->>G: send_tool_response
-    G-->>B: spoken answer in Telugu + transcript
-    L-->>B: latency, tool log, sources
-
-    Tech->>B: "Bearing stock hai? Work order bana do."
-    G-->>L: check_spare_stock, then propose_work_order
-    T-->>L: draft D-8b4668 (nothing written)
-    G-->>B: reads the work order back, asks for yes
-
-    Tech->>B: "Haan, kar do."
-    L->>T: note_user_turn()
-    G-->>L: confirm_action(D-8b4668)
-    T->>M: POST /work-orders
-    M->>F: write WO-51878, reserve 1 x 22220 E
-    T->>M: GET /work-orders/WO-51878
-    M-->>T: status OPEN (verified)
-    G-->>B: "Work order WO-51878 create chesanu."
-```
+![One voice turn, from question to verified work order](diagrams/voice_turn.png)
 
 Things to notice:
 
@@ -196,19 +113,7 @@ Every result goes back to Gemini as structured JSON, and a copy goes to the brow
 
 The idea round promised that the agent would never act without a spoken yes. A rule in the prompt is not enough for that: a model can still call a write tool in the same breath as proposing it. So the rule is enforced in code.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Drafted: propose_work_order / propose_permit
-    Drafted --> Drafted: confirm_action in the same turn<br/>BLOCKED, ask and wait
-    Drafted --> Cancelled: cancel_action or "no"
-    Drafted --> Executing: confirm_action after a new<br/>technician turn
-    Executing --> Failed: API refused (for example 409 out of stock)
-    Executing --> Verifying: POST succeeded
-    Verifying --> Done: GET returns the record, status OPEN
-    Done --> [*]
-    Cancelled --> [*]
-    Failed --> [*]
-```
+![Confirm, Execute, Verify flow](diagrams/confirm_execute_verify.png)
 
 How it works in `app/tools.py`:
 
@@ -250,14 +155,7 @@ Because the agent reaches this API only over HTTP, a real deployment would put a
 
 `app/knowledge.py` searches manual sections, SOPs, shift logs and every past work order (turned into a short text record).
 
-```mermaid
-flowchart LR
-    Q["Query from Gemini<br/>e.g. 'vibration impeller kiln ID fan'"] --> K["Keyword score<br/>tokens + plant synonyms<br/>(vib, kampan -> vibration)"]
-    Q --> E["Embedding score<br/>gemini-embedding-001<br/>(multilingual)"]
-    K --> C["Combine scores<br/>+ boost if asset matches"]
-    E --> C
-    C --> R["Top 3 passages<br/>with IDs: MAN-IDF-01 §6.3,<br/>WO-48213, SOP-LOTO-03"]
-```
+![Knowledge search flow](diagrams/knowledge_search.png)
 
 * **Keyword scoring always works,** even offline, and includes a small synonym list for plant words people actually say.
 * **Embeddings are added when Vertex AI is reachable,** so a Telugu or Hindi query can still land on an English manual page.
@@ -270,16 +168,7 @@ In production this same tool would query Gemini Enterprise data stores over the 
 
 The first evaluation run showed one clear failure: in noise, Gemini heard "Raw Mill Bag House fan" as "Ramul Bhaag House fan", and the exact-match lookup found nothing. `app/plant.py: find_asset()` now tries three steps:
 
-```mermaid
-flowchart TD
-    A["Spoken machine name"] --> B{"Exact asset ID?<br/>e.g. KL2-IDF-01"}
-    B -- yes --> OK["Asset found"]
-    B -- no --> C{"Alias contained in text?<br/>'kiln id fan', 'raw mill fan'"}
-    C -- yes --> OK
-    C -- no --> D{"Fuzzy match on letters only<br/>difflib ratio >= 0.6"}
-    D -- yes --> OK
-    D -- no --> E["Return error + list of known machines<br/>+ hint: ask the technician"]
-```
+![Finding the machine in noisy speech](diagrams/asset_lookup.png)
 
 When nothing matches, the tool returns the list of known machines and a hint to ask, so the agent asks "which machine?" instead of guessing. After this fix, the failing clip passed in clean speech and at 0 dB. At 5 dB, the agent asked which machine instead of guessing, which the test counts as a miss.
 
@@ -289,22 +178,7 @@ During testing, the Gemini Live service once closed the connection with error 10
 
 `app/live.py` now recovers without the technician noticing much:
 
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant L as live.py
-    participant G1 as Gemini session 1
-    participant G2 as Gemini session 2
-    B->>L: conversation in progress
-    L->>G1: audio, tool responses
-    G1--xL: 1006 abnormal closure
-    L-->>B: "reconnecting" event
-    L->>G2: connect (same config)
-    L->>G2: system note: last 12 transcript lines,<br/>recent tool results, open drafts
-    L-->>B: "resumed" event
-    B->>L: "Permit pampinchu"
-    L->>G2: continues with full context
-```
+![Recovering from a dropped Gemini connection](diagrams/reconnect.png)
 
 * A rolling `History` keeps the last 12 transcript lines and tool results for the session.
 * Only connection errors are retried (1006, 1011, connection closed, unavailable), up to `LIVE_RECONNECTS` times (default 2), within the same 5 minute session budget.
@@ -326,25 +200,7 @@ sequenceDiagram
 
 ## 12. Deployment on Google Cloud
 
-```mermaid
-flowchart TB
-    subgraph P["Project yantramitra-516713"]
-        CR["Cloud Run: yantramitra<br/>asia-south1, min 0, max 1,<br/>concurrency 20, timeout 3600 s,<br/>session affinity"]
-        SA["Service account<br/>roles: aiplatform.user,<br/>datastore.user"]
-        FS[("Firestore Native<br/>asia-south1")]
-        AR["Artifact Registry<br/>container image"]
-        BUD["Budget yantramitra-cap<br/>INR 5,000, gross cost"]
-        PS["Pub/Sub topic<br/>budget-alerts"]
-        CF["Cloud Function stop-billing<br/>gen2, asia-south1"]
-    end
-    VX["Vertex AI<br/>Gemini Live (us), Flash (us-central1)"]
-    CR --> SA
-    SA --> VX
-    SA --> FS
-    AR --> CR
-    BUD --> PS --> CF
-    CF -->|"unlinks billing at 100%"| P
-```
+![Deployment on Google Cloud](diagrams/deployment.png)
 
 * `scripts/setup_cost_guard.sh` runs first: it creates the budget, the Pub/Sub topic and the billing cut-off function.
 * `scripts/deploy.sh` builds the image from source with Cloud Build (`gcloud run deploy --source`), creates the service account with only the roles it needs, and deploys to Cloud Run with the limits above. IAM bindings are retried because new service accounts take a few seconds to appear.
@@ -363,14 +219,7 @@ flowchart TB
 | Voice minutes per day | `app/guard.py` | 120 for the whole service |
 | Pause switch | env var | `SERVICE_ENABLED=0` |
 
-```mermaid
-flowchart LR
-    A["Billing reports cost"] --> B{"cost >= budget?"}
-    B -- no --> C["Alert email only"]
-    B -- yes --> D["stop-billing function"]
-    D --> E["Unlink billing account<br/>from project"]
-    E --> F["All paid services stop.<br/>Nothing more is charged."]
-```
+![Budget kill switch](diagrams/kill_switch.png)
 
 Details are in [COSTS.md](COSTS.md).
 
