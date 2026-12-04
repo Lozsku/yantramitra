@@ -114,7 +114,10 @@ async def main():
     by = {(m["clip"], m["snr_db"]): m for m in manifest}
     client = live.make_client()
     rows = []
+    only = set(filter(None, os.getenv("ONLY", "").split(",")))
     for c in spec["clips"]:
+        if only and c["id"] not in only:
+            continue
         for snr in spec["noise_snr_db"]:
             m = by[(c["id"], snr)]
             res = await run_clip(client, load(m["file"]), m["speech_end_s"], timeout=float(os.getenv("CLIP_TIMEOUT", "18")))
@@ -122,6 +125,8 @@ async def main():
             rows.append({"clip": c["id"], "lang": c["lang"], "snr_db": snr, "pass": ok, **res})
             print(f"{c['id']:16s} snr={str(snr):5s} pass={ok} latency={res['first_audio_ms']} tools={[x['name'] for x in res['calls']]}")
     for it in spec["interruptions"]:
+        if only and it["id"] not in only:
+            continue
         for snr in spec["noise_snr_db"]:
             a = by[(it["first"], snr)]
             b = by[(it["id"] + "_b", snr)]
@@ -130,8 +135,10 @@ async def main():
             rows.append({"clip": it["id"], "lang": it["lang"], "snr_db": snr, "pass": ok, "kind": "interruption", **res})
             print(f"{it['id']:16s} snr={str(snr):5s} interrupted={res['interrupted']} pass={ok}")
     os.makedirs(OUTDIR, exist_ok=True)
-    json.dump(rows, open(os.path.join(OUTDIR, "results.json"), "w"), indent=1, ensure_ascii=False)
-    write_report(rows)
+    suffix = "_" + "_".join(sorted(only)) if only else ""
+    json.dump(rows, open(os.path.join(OUTDIR, f"results{suffix}.json"), "w"), indent=1, ensure_ascii=False)
+    if not only:
+        write_report(rows)
 
 
 def write_report(rows):

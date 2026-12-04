@@ -25,11 +25,12 @@ I = {"type": "INTEGER"}
 DECLARATIONS = [
     _decl("get_asset_status",
           "Live readings, limits, active alarms and 6 hour trend for a machine. Use when the technician mentions a machine or a symptom.",
-          {"asset": {**S, "description": "Asset id like KL2-IDF-01 or the spoken name, e.g. 'kiln 2 id fan'"}}, ["asset"]),
+          {"asset": {**S, "description": "Asset id like KL2-IDF-01 or the machine name in English letters, e.g. 'kiln 2 id fan'"}}, ["asset"]),
     _decl("search_knowledge",
           "Search manuals, SOPs, shift logs and past work orders. Always write the query in English even if the user spoke Telugu or Hindi.",
           {"query": {**S, "description": "English search query"}, "asset": {**S, "description": "optional asset id or name"}}, ["query"]),
-    _decl("get_work_order_history", "Past work orders for a machine.", {"asset": S}, ["asset"]),
+    _decl("get_work_order_history", "Past work orders for a machine.",
+          {"asset": {**S, "description": "Asset id or machine name in English letters"}}, ["asset"]),
     _decl("check_spare_stock", "Stock and location of a spare part.", {"part_no": {**S, "description": "e.g. 22220 E"}}, ["part_no"]),
     _decl("propose_work_order",
           "Draft a work order. Does NOT create it. Returns a read_back sentence you must say to the technician, then wait for yes or no.",
@@ -77,7 +78,8 @@ class ToolBox:
     async def _get_asset_status(self, asset: str):
         a = plant.find_asset(asset)
         if not a:
-            return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()]}
+            return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()],
+                    "hint": "Pick the closest machine from 'known' or ask the technician which machine."}
         return plant.readings(a["id"])
 
     async def _search_knowledge(self, query: str, asset: str = ""):
@@ -88,7 +90,8 @@ class ToolBox:
     async def _get_work_order_history(self, asset: str):
         a = plant.find_asset(asset)
         if not a:
-            return {"error": f"no machine matches '{asset}'"}
+            return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()],
+                    "hint": "Pick the closest machine from 'known' or ask the technician which machine."}
         return {"asset_id": a["id"], "work_orders": knowledge.history(a["id"])}
 
     async def _check_spare_stock(self, part_no: str):

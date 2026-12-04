@@ -40,6 +40,10 @@ def fresh_store(monkeypatch):
 def test_asset_lookup_and_readings():
     a = plant.find_asset("kiln 2 id fan lo vibration")
     assert a and a["id"] == "KL2-IDF-01"
+    assert plant.find_asset("Ramul Bhaag House fan")["id"] == "RM2-BHF-01"
+    assert plant.find_asset("Ramillies Vyak House plan")["id"] == "RM2-BHF-01"
+    assert plant.find_asset("coal mill lube pump")["id"] == "CM2-PMP-02"
+    assert plant.find_asset("banana tree") is None
     r = plant.readings("KL2-IDF-01")
     assert r["values"]["vibration_mm_s"] > 4.5
     assert any(al["tag"] == "vibration_mm_s" for al in r["active_alarms"])

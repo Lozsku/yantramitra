@@ -3,6 +3,7 @@
 Readings move with time so every call returns fresh values. Kiln-2 ID fan carries a
 developing DE bearing fault so the demo has a real problem to diagnose.
 """
+import difflib
 import json
 import math
 import os
@@ -39,7 +40,19 @@ def find_asset(text: str):
             if alias in t or t in alias:
                 if len(alias) > best_len:
                     best, best_len = a, len(alias)
-    return best
+    if best:
+        return best
+    # Speech in plant noise garbles names ("ramul bhaag house fan" for "raw mill bag house fan"):
+    # fall back to fuzzy matching on the letters, ignoring spaces.
+    squash = lambda x: "".join(ch for ch in x.lower() if ch.isalnum())
+    tq = squash(t)
+    score, best = 0.0, None
+    for a in _ASSETS.values():
+        for alias in [a["name"]] + a.get("aliases", []):
+            r = difflib.SequenceMatcher(None, tq, squash(alias)).ratio()
+            if r > score:
+                score, best = r, a
+    return best if score >= 0.6 else None
 
 
 def readings(asset_id: str) -> dict:
