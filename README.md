@@ -6,6 +6,25 @@ Built for *Build with Google Gemini* (Hack2skill), PS 01: Voice-Powered Enterpri
 
 > Plant data, manuals and history in this repo are **synthetic**, written for the demo.
 
+**Try it:** https://yantramitra-8567287533.asia-south1.run.app (supervisor board at `/board`, API docs at `/docs`)
+
+![YantraMitra: Telugu question, sources, verified work order](docs/images/02_work_order_verified.jpg)
+
+## Documentation
+
+* [How it is built](docs/IMPLEMENTATION.md): architecture, voice turn sequence, Confirm-Execute-Verify, maintenance API, retrieval, reconnects, deployment, with diagrams and screenshots
+* [Voice evaluation](docs/EVALUATION.md): languages, interruptions and plant noise, method and results
+* [Cost safety](docs/COSTS.md) and [Gemini Enterprise plan](docs/GEMINI_ENTERPRISE.md)
+
+## Results
+
+| | |
+|---|---|
+| Voice test runs passed (Telugu, Hindi, Tamil, Marathi, English; clean, 5 dB and 0 dB SNR plant noise) | **26 of 27** |
+| Mid-answer interruptions handled | **3 of 3** |
+| Median time from end of speech to first spoken word | **1.8 s** |
+| Work orders written only after a spoken yes, verified by read-back | enforced in code and tested |
+
 ## What it does
 
 A technician at a noisy kiln fan says *"Kiln ID fan lo vibration ekkuva undi, last time em chesaru?"*
