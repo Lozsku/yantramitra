@@ -142,6 +142,8 @@
       case "usage": $("tokens").textContent = ev.total_tokens; break;
       case "tool_call": case "tool_result": onTool(ev); break;
       case "error": sys("⚠ " + ev.message); break;
+      case "reconnecting": stopPlayback(); agentBubble = null; userBubble = null; sys("↻ " + ev.message); break;
+      case "resumed": sys("Reconnected. Conversation and pending drafts kept."); break;
       case "closed": sys("Session closed."); break;
     }
   }

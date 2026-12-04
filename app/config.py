@@ -22,6 +22,7 @@ SQLITE_PATH = os.getenv("SQLITE_PATH", "/tmp/yantramitra.db")
 # Cost guards (see docs/COSTS.md)
 SERVICE_ENABLED = os.getenv("SERVICE_ENABLED", "1") == "1"
 MAX_SESSION_SECONDS = int(os.getenv("MAX_SESSION_SECONDS", "300"))      # 5 min per conversation
+LIVE_RECONNECTS = int(os.getenv("LIVE_RECONNECTS", "2"))          # transparent resumes if Gemini drops the socket
 MAX_CONCURRENT_SESSIONS = int(os.getenv("MAX_CONCURRENT_SESSIONS", "3"))
 DAILY_VOICE_MINUTES = int(os.getenv("DAILY_VOICE_MINUTES", "120"))       # whole service, per UTC day
 MAX_SESSIONS_PER_IP_HOUR = int(os.getenv("MAX_SESSIONS_PER_IP_HOUR", "12"))

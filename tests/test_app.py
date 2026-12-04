@@ -210,3 +210,74 @@ def test_live_config_builds():
     cfg = live.build_config()
     names = [f.name for f in cfg.tools[0].function_declarations]
     assert "confirm_action" in names and cfg.input_audio_transcription is not None
+
+
+class DropSession:
+    """First connection answers one typed turn, then dies like a Gemini 1006 close."""
+
+    def __init__(self, drop):
+        self.drop = drop
+        self.client_content = []
+        self._q = asyncio.Queue()
+
+    async def send_client_content(self, turns=None, turn_complete=True):
+        self.client_content.append(turns.parts[0].text)
+        if not turn_complete:
+            return
+        await self._q.put(types.LiveServerMessage(server_content=types.LiveServerContent(
+            output_transcription=types.Transcription(text="Reply %d." % len(self.client_content)), turn_complete=True)))
+
+    async def send_realtime_input(self, **kw):
+        pass
+
+    async def receive(self):
+        m = await self._q.get()
+        yield m
+        if self.drop and len(self.client_content) >= 2:
+            raise EOFError("1006 None. abnormal closure [internal]")
+
+
+def test_dropped_live_connection_resumes_with_context(fresh_store, monkeypatch):
+    sessions = [DropSession(drop=True), DropSession(drop=False)]
+
+    class Client:
+        class aio:
+            class live:
+                @staticmethod
+                def connect(model, config):
+                    s = sessions.pop(0)
+                    Client.used.append(s)
+
+                    class _Ctx:
+                        async def __aenter__(self_inner):
+                            return s
+
+                        async def __aexit__(self_inner, *a):
+                            return False
+                    return _Ctx()
+        used = []
+
+    orig = live.run_session
+
+    async def patched(ws, ip, client_factory=None):
+        return await orig(ws, ip, client_factory=lambda: Client)
+
+    monkeypatch.setattr("app.main.run_session", patched)
+    events = []
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "text", "text": "Kiln ID fan vibration high"}))
+        while True:
+            ev = json.loads(ws.receive()["text"])
+            events.append(ev["type"])
+            if ev["type"] == "resumed":
+                break
+        ws.send_text(json.dumps({"type": "text", "text": "Permit pampinchu"}))
+        while True:
+            ev = json.loads(ws.receive()["text"])
+            events.append(ev["type"])
+            if ev["type"] == "turn_complete":
+                break
+    assert "reconnecting" in events and "resumed" in events and "error" not in events
+    second = Client.used[1]
+    assert "Kiln ID fan vibration high" in second.client_content[0]
+    assert second.client_content[1] == "Permit pampinchu"
