@@ -56,9 +56,14 @@ def plant_overview():
     return [plant.readings(a) for a in plant.assets()]
 
 
-@app.get("/api/plant/{asset_id}")
-def plant_asset(asset_id: str):
-    return plant.readings(asset_id)
+@app.get("/api/plant/{asset}")
+def plant_asset(asset: str):
+    """Readings for a machine id (KL2-IDF-01) or a spoken / typed name ("kiln 2 id fan")."""
+    a = plant.find_asset(asset)
+    if not a:
+        return JSONResponse({"error": f"no machine matches '{asset}'",
+                             "known": [f"{x['id']} {x['name']}" for x in plant.assets().values()]}, status_code=404)
+    return plant.readings(a["id"])
 
 
 @app.get("/api/config")

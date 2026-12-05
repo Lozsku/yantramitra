@@ -13,9 +13,11 @@ Everything you need to change YantraMitra, test it and put it live.
 | Cloud Run service | `yantramitra` |
 | Live app | https://yantramitra-8567287533.asia-south1.run.app (same service: https://yantramitra-6dxy4tsjoq-el.a.run.app) |
 | Supervisor board / API docs / privacy | `/board`, `/docs`, `/privacy` on the same URL |
-| Service account the app runs as | `yantramitra-run@yantramitra-516713.iam.gserviceaccount.com` (Vertex AI user, Datastore user) |
+| Service account the app runs as | `yantramitra-run@yantramitra-516713.iam.gserviceaccount.com` (Vertex AI user, Datastore user, Discovery Engine viewer) |
 | Database | Firestore Native, `(default)` database, `asia-south1` |
-| Gemini models | `gemini-3.8-live` (Vertex AI, `us`), `gemini-3.8-flash` (`us-central1`), `gemini-embedding-001` |
+| Gemini models | `gemini-3.8-live` (Vertex AI, `us`), `gemini-3.8-flash` and `gemini-3.5-flash-lite` (`global`; Flash is not served in `us-central1`), `gemini-embedding-001` (`us-central1`) |
+| Plant documents | `gs://yantramitra-516713-plant-docs/corpus`, Vertex AI Search data store `yantramitra-docs`, search app `yantramitra-plant-search` (location `global`) |
+| Supervisor PIN (permit approval on `/board`) | printed at the end of every deploy; kept across deploys unless you pass `SUPERVISOR_PIN` |
 | Google sign-in client | `8567287533-8fc2siqoadnpe84s7lv3ej2ghg4u7enf.apps.googleusercontent.com` (Google Auth Platform → Clients → "YantraMitra web") |
 | Cost guard | budget `yantramitra-cap` (INR 5,000, gross cost), Pub/Sub topic `budget-alerts`, function `stop-billing` |
 
@@ -87,8 +89,10 @@ To deploy from your laptop, run the same `PROJECT_ID=yantramitra-516713 bash scr
 | Voice, end-of-speech wait, push-to-talk, Gemini settings | `app/live.py` (`build_config`) |
 | What the agent can do (tools) | `app/tools.py` |
 | Machines, aliases, readings | `data/assets.json`, `app/plant.py` |
-| Manuals, SOPs, shift logs | `data/knowledge.json` |
-| Past work orders | `data/history.json` |
+| Manuals, SOPs, wiki pages, shift chats | `data/corpus/` (see its README), then re-index: `PROJECT_ID=yantramitra-516713 python scripts/setup_search.py` |
+| Past work orders | `data/history.json` (seeded into the maintenance API and published as tickets) |
+| What counts as a yes to a read-back | `app/consent.py` |
+| The typed engineer agent (ADK) | `engineer_agent/yantramitra_engineer/agent.py` |
 | Maintenance API (work orders, spares, permits) | `app/cmms.py` |
 | Memory length, sign-in, limits | `app/config.py` (or environment variables, below) |
 | Technician page | `static/index.html`, `static/app.js`, `static/style.css` |
@@ -103,6 +107,11 @@ To deploy from your laptop, run the same `PROJECT_ID=yantramitra-516713 bash scr
 |---|---|---|---|
 | `LIVE_MODEL` | `gemini-3.8-live` | Voice model | yes |
 | `TEXT_MODEL` | `gemini-3.8-flash` | Typed-chat model (`/api/chat`) | yes |
+| `TEXT_LOCATION` | `global` | Where the typed-chat and yes-check models are called | yes |
+| `SEARCH_ENGINE_ID` | `yantramitra-plant-search` | Vertex AI Search app for documents; empty = local index only | yes |
+| `RECENT_DAYS` | `30` | Shift chats and tickets newer than this count as recent field reports: ranked up, and the best one about the machine keeps a search slot. The demo chats are dated 28 Nov to 2 Dec 2026; raise this if the demo runs after early January 2027. | yes |
+| `SUPERVISOR_PIN` | kept from the running service, else a new random 6 digits | PIN that approves permits on `/board` | yes |
+| `SUPERVISOR_EMAILS` | kept from the running service | Google accounts (comma separated) that can approve permits after signing in on `/board` | yes |
 | `MAX_SESSION_SECONDS` | `300` | Length of one voice session | edit |
 | `MAX_CONCURRENT_SESSIONS` | `3` | People talking at once | edit |
 | `DAILY_VOICE_MINUTES` | `120` | Voice minutes per day for the whole service | edit |
@@ -149,6 +158,28 @@ gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.serv
 * **Build fails:** the log link printed by `deploy.sh` opens Cloud Build with the full output.
 * **Voice says "Too many people" or "minutes used up":** the usage limits in the settings table were reached.
 * **Everything stopped and billing shows "disabled":** the cost guard hit the INR 5,000 budget and unlinked billing. Re-link it in Billing → Account management only after checking what used the money.
+
+## Update the plant documents
+
+The documents the agent searches live in `data/corpus/` as Markdown with a small header. To add or change one:
+
+```bash
+# edit or add a file under data/corpus/manuals, sops, wiki or chats
+pip install markdown        # first time only
+PROJECT_ID=yantramitra-516713 python3 scripts/setup_search.py
+```
+
+The script renders manuals and SOPs as PDFs (with Chrome if it is installed, otherwise HTML), uploads everything to the bucket and re-imports it. Documents you deleted are removed from the index. New content shows up in searches after a few minutes. No redeploy is needed. Also deploy if you want the offline fallback index in the container to match.
+
+## Try the engineer agent (ADK)
+
+```bash
+pip install -r engineer_agent/requirements.txt
+export GOOGLE_GENAI_USE_VERTEXAI=TRUE GOOGLE_CLOUD_PROJECT=yantramitra-516713 GOOGLE_CLOUD_LOCATION=global
+adk web engineer_agent        # chat UI at http://localhost:8000
+```
+
+It reads live data from the deployed service (`YANTRAMITRA_URL`) and documents from Vertex AI Search. To deploy it to Agent Engine and add it to Gemini Enterprise, see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md).
 
 ## Re-run the voice evaluation
 

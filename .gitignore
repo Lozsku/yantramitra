@@ -4,3 +4,6 @@ __pycache__/
 .env
 eval/out/*.wav
 eval/audio/
+
+# Generated corpus files (scripts/build_corpus.py)
+build/

@@ -50,10 +50,27 @@ def test_asset_lookup_and_readings():
 
 
 def test_knowledge_finds_troubleshooting_and_history():
-    hits = knowledge.search("fan high vibration bearing temperature what to do", "KL2-IDF-01", use_embeddings=False)
+    hits = knowledge.local_search("fan high vibration bearing temperature troubleshooting", "KL2-IDF-01", use_embeddings=False)
     ids = [h["source"] for h in hits]
-    assert "MAN-IDF-01 §6.3" in ids
-    assert any(h["source"].startswith("WO-") or h["source"].startswith("SHIFT") or h["source"].startswith("MAN") for h in hits)
+    assert "MAN-IDF-01 §6.3" in ids, ids
+    hits = knowledge.local_search("bearing replacement 22220 E", "KL2-IDF-01", use_embeddings=False)
+    assert hits[0]["source"] == "MAN-IDF-01 §7.2"
+    stock = knowledge.local_search("STR-40 strainer element stock purchase", use_embeddings=False)
+    assert any(h["source"].startswith("WIKI-SPARES-01") for h in stock)
+
+
+def test_knowledge_says_nothing_rather_than_something_irrelevant():
+    assert knowledge.local_search("cricket score today", use_embeddings=False) == []
+    found = asyncio.run(tools.ToolBox().run("search_knowledge", {"query": "who won the cricket match"}))
+    assert found["results"] == [] and "Nothing relevant" in found["note"]
+
+
+def test_corpus_covers_every_source_type():
+    types = {c["type"] for c in knowledge.CHUNKS}
+    assert {"manual", "sop", "wiki", "chat", "ticket"} <= types
+    langs = {c["lang"] for c in knowledge.CHUNKS}
+    assert {"en", "te", "hi"} <= langs
+    assert "MAN-IDF-01 §6.3" in {c["source"] for c in knowledge.CHUNKS}
 
 
 def test_maintenance_api_requires_key(fresh_store):
@@ -83,7 +100,7 @@ def test_confirm_gate_blocks_same_turn_then_creates_and_verifies(fresh_store):
     assert sp["reserved"] == 1
 
 
-def test_permit_needs_human_approval(fresh_store):
+def test_permit_needs_human_approval(fresh_store, monkeypatch):
     async def flow():
         tb = tools.ToolBox()
         tb.note_user_turn()
@@ -92,9 +109,71 @@ def test_permit_needs_human_approval(fresh_store):
         return await tb.run("confirm_action", {"draft_id": p["draft_id"]})
 
     r = asyncio.run(flow())
-    assert r["record"]["status"] == "PENDING_APPROVAL"
-    ok = fresh_store.post(f"/api/cmms/permits/{r['record']['id']}/approve").json()
-    assert ok["status"] == "APPROVED"
+    assert r["record"]["status"] == "PENDING_APPROVAL" and r["verified"] is True
+    url = f"/api/cmms/permits/{r['record']['id']}/approve"
+    # Nobody configured as supervisor: nobody can approve, and the agent's own API key does not count.
+    assert fresh_store.post(url).status_code == 401
+    assert fresh_store.post(url, headers={"X-API-Key": config.CMMS_API_KEY}).status_code == 401
+    monkeypatch.setattr(config, "SUPERVISOR_PIN", "4321")
+    assert fresh_store.post(url, headers={"X-Supervisor-Pin": "0000"}).status_code == 401
+    assert fresh_store.post(url, headers={"Authorization": "Bearer forged"}).status_code == 401
+    ok = fresh_store.post(url, headers={"X-Supervisor-Pin": "4321"}).json()
+    assert ok["status"] == "APPROVED" and ok["approved_by"] == "shift in-charge (PIN)"
+    assert fresh_store.post(url, headers={"X-Supervisor-Pin": "4321"}).status_code == 409  # already approved
+
+
+def test_confirm_needs_a_yes_not_just_any_reply(fresh_store):
+    async def propose(tb):
+        tb.note_user_turn()
+        tb.note_user_text("Kiln fan bearing change ka work order bana do")
+        return (await tb.run("propose_work_order", {"asset": "KL2-IDF-01", "problem": "DE bearing hot",
+                                                    "action": "replace DE bearing", "priority": "P2"}))["draft_id"]
+
+    async def flow():
+        tb = tools.ToolBox()
+        d = await propose(tb)
+        tb.note_user_turn()
+        tb.note_user_text("nahi, P1 chahiye")  # a change, not a yes
+        no = await tb.run("confirm_action", {"draft_id": d})
+        assert "did not agree" in no["error"]
+        tb.note_user_turn()
+        tb.note_user_text("hmm")  # neither; offline there is no classifier, so ask again
+        unclear = await tb.run("confirm_action", {"draft_id": d})
+        assert "no clear yes" in unclear["error"]
+        tb.note_user_turn()
+        tb.note_user_text("అవును, చేయండి")  # Telugu: yes, do it
+        done = await tb.run("confirm_action", {"draft_id": d})
+        assert done["status"] == "DONE" and done["record"]["confirmation"] == "అవును, చేయండి"
+
+    asyncio.run(flow())
+
+
+def test_consent_words():
+    from app import consent
+    for yes in ["haan kar do", "Yes.", "avunu", "sare", "हाँ", "ठीक है", "ஆமா", "होय", "ok go ahead"]:
+        assert consent.quick(yes) == "yes", yes
+    for no in ["no", "nahi", "vaddu", "ruko", "don't", "வேண்டாம்", "नको", "wait, change it to P1"]:
+        assert consent.quick(no) == "no", no
+    for unclear in ["haan but P1 karo... nahi", "the kiln fan", "ok, problem ledu", "haan, lekin P2 rakho", "సరే కానీ రేపు చేయి"]:
+        assert consent.quick(unclear) == "unclear", unclear
+    assert consent.quick("") == "none"
+
+
+def test_history_comes_from_the_maintenance_system(fresh_store):
+    async def flow():
+        tb = tools.ToolBox()
+        before = await tb.run("get_work_order_history", {"asset": "kiln 2 id fan"})
+        assert {"WO-48213", "WO-46102"} <= {w["id"] for w in before["work_orders"]}
+        tb.note_user_turn()
+        d = (await tb.run("propose_work_order", {"asset": "KL2-IDF-01", "problem": "noise", "action": "inspect coupling"}))["draft_id"]
+        tb.note_user_turn()
+        tb.note_user_text("yes")
+        done = await tb.run("confirm_action", {"draft_id": d})
+        after = await tb.run("get_work_order_history", {"asset": "KL2-IDF-01"})
+        assert after["work_orders"][0]["id"] == done["record"]["id"]  # newest first
+        assert all(w["id"] != "WO-47730" for w in after["work_orders"])  # another machine's history
+
+    asyncio.run(flow())
 
 
 def test_out_of_stock_is_refused(fresh_store):
@@ -471,3 +550,41 @@ def test_muting_the_mic_ends_the_audio_stream_but_keeps_the_conversation(fresh_s
     assert "error" not in seen  # a refused hint must not end the session
     assert [list(k.keys())[0] for k in s.realtime] == ["audio", "audio_stream_end"]
     assert s.client_content == ["Still there?"]
+
+
+def test_hedged_call_takes_the_faster_duplicate():
+    from app.hedge import hedged
+    calls = []
+
+    async def call():
+        calls.append(1)
+        await asyncio.sleep(5 if len(calls) == 1 else 0.01)  # the first request hangs, the duplicate is quick
+        return len(calls)
+
+    async def run():
+        t = asyncio.get_event_loop().time()
+        r = await hedged(call, after=0.05)
+        return r, asyncio.get_event_loop().time() - t
+
+    r, took = asyncio.run(run())
+    assert len(calls) == 2 and took < 1
+
+    async def fast():
+        return "ok"
+    assert asyncio.run(hedged(fast, after=1)) == "ok"
+
+
+def test_recent_field_report_about_the_machine_keeps_a_slot(monkeypatch):
+    import time as _time
+    monkeypatch.setattr(knowledge.time, "time", lambda: _time.mktime((2026, 12, 5, 12, 0, 0, 0, 0, -1)))
+    q = "was the DE bearing greased"
+    # Top 3 without a machine: manual, SOP, wiki and a 2025 work order outrank this week's chat.
+    plain = [h["source"] for h in knowledge.local_search(q, k=3, use_embeddings=False)]
+    assert "CHAT-MECH-L2-2026-11" not in plain, plain
+    # Asked about the machine, this week's shift chat about it keeps a slot.
+    hits = [h["source"] for h in knowledge.local_search(q, "KL2-IDF-01", k=3, use_embeddings=False)]
+    assert "CHAT-MECH-L2-2026-11" in hits, hits
+    # Months later the same chat is no longer "recent" and gets no special slot.
+    monkeypatch.setattr(knowledge.time, "time", lambda: _time.mktime((2027, 6, 1, 12, 0, 0, 0, 0, -1)))
+    later = [h["source"] for h in knowledge.local_search(q, "KL2-IDF-01", k=3, use_embeddings=False)]
+    assert "CHAT-MECH-L2-2026-11" not in later, later

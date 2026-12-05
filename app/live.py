@@ -215,6 +215,7 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                         kind = data.get("type")
                         if kind == "text" and data.get("text"):
                             user_activity()
+                            tb.note_user_text(data["text"])
                             turn.user_speaking = False
                             if turn.generating:
                                 turn.suppress = True
@@ -265,6 +266,7 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                                 if sc:
                                     if sc.input_transcription and sc.input_transcription.text:
                                         user_activity()
+                                        tb.note_user_text(sc.input_transcription.text)
                                         memory.add_line(mem, "user", sc.input_transcription.text)
                                         await send_event({"type": "input_transcript", "text": sc.input_transcription.text,
                                                           "lang": sc.input_transcription.language_code})

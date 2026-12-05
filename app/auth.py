@@ -34,4 +34,4 @@ def verify(id_token: str) -> Optional[dict]:
         log.warning("sign-in from outside %s refused", config.ALLOWED_DOMAIN)
         return None
     return {"uid": "g:" + info["sub"], "name": info.get("name") or info.get("email", "").split("@")[0],
-            "email": info.get("email"), "picture": info.get("picture")}
+            "email": info.get("email"), "email_verified": bool(info.get("email_verified")), "picture": info.get("picture")}

@@ -2,13 +2,22 @@
 import os
 
 PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-# Gemini Live is served from multi-region endpoints ("us", "eu"); text models from a region.
+# Gemini Live is served from multi-region endpoints ("us", "eu"); gemini-3.8-flash only from "global"
+# (us-central1 returns 404 for it); the embedding model from a region (the SDK gets 404 for it on "global").
 LIVE_LOCATION = os.getenv("LIVE_LOCATION", "us")
-TEXT_LOCATION = os.getenv("TEXT_LOCATION", "us-central1")
+TEXT_LOCATION = os.getenv("TEXT_LOCATION", "global")
+EMBED_LOCATION = os.getenv("EMBED_LOCATION", "us-central1")
 LIVE_MODEL = os.getenv("LIVE_MODEL", "gemini-3.8-live")
 TEXT_MODEL = os.getenv("TEXT_MODEL", "gemini-3.8-flash")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001")
+# Small, fast model for the one-word "did they say yes?" check in the confirm gate (about 1 s).
+CONSENT_MODEL = os.getenv("CONSENT_MODEL", "gemini-3.5-flash-lite")
 VOICE = os.getenv("VOICE", "Kore")
+# Vertex AI Search app over the plant documents (scripts/setup_search.sh). Empty = local index only.
+SEARCH_ENGINE_ID = os.getenv("SEARCH_ENGINE_ID", "")
+SEARCH_LOCATION = os.getenv("SEARCH_LOCATION", "global")
+# Shift chats and tickets this many days old or newer count as recent field reports (ranked up, and one keeps a slot).
+RECENT_DAYS = int(os.getenv("RECENT_DAYS", "30"))
 # Speech recognition hints: expected languages and plant vocabulary (set LIVE_ASR_HINTS=0 to turn off).
 LIVE_ASR_HINTS = os.getenv("LIVE_ASR_HINTS", "1") == "1"
 ASR_LANGUAGES = os.getenv("ASR_LANGUAGES", "te-IN,hi-IN,ta-IN,mr-IN,en-IN").split(",")
@@ -17,6 +26,12 @@ ASR_LANGUAGES = os.getenv("ASR_LANGUAGES", "te-IN,hi-IN,ta-IN,mr-IN,en-IN").spli
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "")      # e.g. a plant's Workspace domain
 MEMORY_HOURS = float(os.getenv("MEMORY_HOURS", "12"))  # roughly one shift
+
+# Who may approve permits on /board: Google accounts in SUPERVISOR_EMAILS (comma separated),
+# or anyone with SUPERVISOR_PIN (for a shared shift-office screen, or demo judges).
+# With neither set, nobody can approve.
+SUPERVISOR_EMAILS = {e.strip().lower() for e in os.getenv("SUPERVISOR_EMAILS", "").split(",") if e.strip()}
+SUPERVISOR_PIN = os.getenv("SUPERVISOR_PIN", "")
 
 # Where the Action agent sends work orders. Defaults to this service's own maintenance API;
 # point it at an SAP PM / Maximo adapter in production.

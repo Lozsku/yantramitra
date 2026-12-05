@@ -2,16 +2,21 @@
 
 Nothing is written to the maintenance system until:
   1. the agent proposes an action (propose_work_order / propose_permit) and reads it back,
-  2. the technician speaks again after the proposal (a real "yes" turn, checked server-side),
-  3. the agent calls confirm_action, which POSTs to the maintenance API,
+  2. the technician answers in a later turn, and what they said is a yes (checked server-side
+     on the transcript by app/consent.py, not left to the model),
+  3. the agent calls confirm_action, which POSTs to the maintenance API with the words of the yes,
   4. the record is read back from the API (verify) and the result is spoken.
 """
+import datetime
+import logging
 import time
 import uuid
 
 import httpx
 
-from . import config, knowledge, plant
+from . import config, consent, knowledge, plant
+
+log = logging.getLogger("tools")
 
 
 def _decl(name, description, props, required=()):
@@ -53,6 +58,7 @@ class ToolBox:
 
     def __init__(self, user_name: str = "", drafts: dict = None):
         self.user_turns = 0
+        self.heard = {}  # user turn number -> what the technician said in it (transcript or typed)
         self.user_name = user_name
         # Drafts carried over from an earlier session still need a fresh yes in this one.
         self.drafts = {k: dict(v, turn=0) for k, v in (drafts or {}).items()}
@@ -60,6 +66,18 @@ class ToolBox:
 
     def note_user_turn(self):
         self.user_turns += 1
+
+    def note_user_text(self, text: str):
+        """Transcript pieces of the current user turn (speech-to-text arrives in chunks)."""
+        if text:
+            self.heard[self.user_turns] = (self.heard.get(self.user_turns, "") + " " + text).strip()
+
+    def reply_after(self, turn: int) -> str:
+        """The technician's latest words after the read-back was given in `turn`."""
+        for t in range(self.user_turns, turn, -1):
+            if self.heard.get(t):
+                return self.heard[t]
+        return ""
 
     async def run(self, name: str, args: dict) -> dict:
         t0 = time.perf_counter()
@@ -86,15 +104,27 @@ class ToolBox:
 
     async def _search_knowledge(self, query: str, asset: str = ""):
         a = plant.find_asset(asset) if asset else None
-        hits = knowledge.search(query, a["id"] if a else "")
-        return {"results": hits, "note": "Cite the source ids when you answer."}
+        found = await knowledge.search(query, a["id"] if a else "")
+        if not found["results"]:
+            return found | {"note": "Nothing relevant in the manuals, SOPs, wiki, chats or work orders. "
+                                    "Say so plainly; do not answer from general knowledge as if it were plant data."}
+        return found | {"note": "Cite the source ids when you answer (for example 'manual section 6.3', 'work order 48213', "
+                                "'the mechanical shift chat'). A chat in another language counts as a source too."}
 
     async def _get_work_order_history(self, asset: str):
         a = plant.find_asset(asset)
         if not a:
             return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()],
                     "hint": "Pick the closest machine from 'known' or ask the technician which machine."}
-        return {"asset_id": a["id"], "work_orders": knowledge.history(a["id"])}
+        # From the maintenance system itself, so a work order raised a minute ago shows up too.
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(f"{config.CMMS_BASE_URL}/work-orders", params={"asset_id": a["id"]})
+        if r.status_code >= 400:
+            return {"error": f"maintenance API error {r.status_code}"}
+        keep = ("id", "problem", "cause", "action", "priority", "status", "downtime_h", "reserved")
+        wos = [{k: w[k] for k in keep if w.get(k) is not None}
+               | {"date": w.get("date") or datetime.date.fromtimestamp(w["created_at"]).isoformat()} for w in r.json()]
+        return {"asset_id": a["id"], "work_orders": wos[:10], "source": "maintenance API"}
 
     async def _check_spare_stock(self, part_no: str):
         async with httpx.AsyncClient(timeout=10) as c:
@@ -138,22 +168,34 @@ class ToolBox:
             return {"error": "no such draft; propose the action first"}
         if self.user_turns <= d["turn"]:
             return {"error": "BLOCKED: the technician has not answered the read-back yet. Ask and wait for yes."}
+        reply = self.reply_after(d["turn"])
+        verdict = await consent.judge(d["read_back"], reply)
+        if verdict == "no":
+            return {"error": f"BLOCKED: the technician did not agree (they said: \"{reply}\"). "
+                             "If they want a change, call cancel_action and propose again with it; "
+                             "if they said no, call cancel_action; if they asked something, answer and ask again."}
+        if verdict == "unclear":
+            return {"error": f"BLOCKED: no clear yes (heard: \"{reply}\"). Ask them to say yes or no, then wait."}
+        if verdict == "none":  # no transcript reached us (speech-to-text lagging); the turn check above still holds
+            log.warning("confirming %s without a transcript of the reply", draft_id)
         headers = {"X-API-Key": config.CMMS_API_KEY}
         path = "work-orders" if d["kind"] == "work_order" else "permits"
         async with httpx.AsyncClient(timeout=15) as c:
-            body = dict(d["payload"], requested_by=f"voice-agent for {self.user_name}" if self.user_name else "voice-agent")
+            body = dict(d["payload"], requested_by=f"voice-agent for {self.user_name}" if self.user_name else "voice-agent",
+                        confirmation=reply or None)
             r = await c.post(f"{config.CMMS_BASE_URL}/{path}", json=body, headers=headers)
             if r.status_code >= 400:
                 return {"error": f"maintenance API refused: {r.status_code} {r.text[:200]}"}
             created = r.json()
             # Verify: read the record back from the system of record before telling the user it is done.
-            if d["kind"] == "work_order":
-                v = await c.get(f"{config.CMMS_BASE_URL}/work-orders/{created['id']}")
-                verified = v.status_code == 200 and v.json().get("status") == "OPEN"
-            else:
-                verified = True
+            want = "OPEN" if d["kind"] == "work_order" else "PENDING_APPROVAL"
+            v = await c.get(f"{config.CMMS_BASE_URL}/{path}/{created['id']}")
+            verified = v.status_code == 200 and v.json().get("status") == want
         self.drafts.pop(draft_id, None)
-        return {"status": "DONE", "verified": verified, "record": created,
+        if not verified:
+            return {"status": "UNVERIFIED", "verified": False, "record": created,
+                    "say": f"{created['id']} was sent but I could not read it back. Please check the board."}
+        return {"status": "DONE", "verified": True, "record": created,
                 "say": f"Done. {created['id']} is {'created' if d['kind']=='work_order' else 'sent for approval'}."}
 
     async def _cancel_action(self, draft_id: str):

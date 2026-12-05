@@ -11,5 +11,9 @@ The prototype runs on a USD 100 promotional credit. These layers make sure nothi
 | Session limits | 5 minutes per conversation, 3 at a time, 12 per IP per hour, 120 voice minutes per day for the whole service. |
 | Pause switch | `gcloud run services update yantramitra --region asia-south1 --update-env-vars SERVICE_ENABLED=0` |
 | Free-tier storage | Firestore usage for the demo stays within the free tier. |
+| Vertex AI Search | Pay per query (Standard USD 1.50, Enterprise USD 4 per 1,000; a free monthly allowance of 10,000 queries applies to new accounts). The index of 19 small documents is a few MB, inside the 10 GiB free storage. Each voice question costs at most one search. |
+| Hedged calls | When a Gemini call is slow, one duplicate is sent (typed chat after 6 s, the yes check after 1.5 s). This adds a few extra short calls a day. |
+
+The ADK engineer agent is **not** deployed to Agent Engine, which bills for running vCPU and memory. Check its pricing before deploying, and delete it after the demo (`python engineer_agent/deploy.py --delete <resource name>`).
 
 After judging, delete the project (`gcloud projects delete <id>`) to stop everything.

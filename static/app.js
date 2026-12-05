@@ -39,7 +39,10 @@
     const r = ev.result || {}, ok = !r.error;
     toolLog(ev.name + (ok ? " ✓" : " ✗"), esc(ok ? summarize(ev.name, r) : r.error), r._ms, ok);
     if (ev.name === "search_knowledge" && r.results) {
-      $("sources").innerHTML = r.results.map((s) => `<div class="src"><b>${esc(s.source)}</b>${esc(s.title)}<br><small>${esc(s.text.slice(0, 180))}…</small></div>`).join("");
+      const excerpt = (t) => t.split("\n").filter((l) => l.trim() && !l.startsWith("#")).join(" ").slice(0, 180);
+      const tag = (s) => [s.type, s.lang && s.lang !== "en" ? s.lang : ""].filter(Boolean).join(" · ");
+      $("sources").innerHTML = r.results.map((s) => `<div class="src"><b>${esc(s.source)}</b>${esc(s.title)}${tag(s) ? ` <small>(${esc(tag(s))})</small>` : ""}<br><small>${esc(excerpt(s.text))}…</small></div>`).join("")
+        || `<div class="src"><small>Nothing relevant in the plant documents.</small></div>`;
     }
     if (ev.name === "get_work_order_history" && r.work_orders) {
       $("sources").insertAdjacentHTML("afterbegin", r.work_orders.slice(0, 2).map((w) => `<div class="src"><b>${w.id}</b>${esc(w.problem)} → ${esc(w.action)}</div>`).join(""));

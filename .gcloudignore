@@ -6,3 +6,7 @@ docs/
 *.md
 __pycache__/
 .pytest_cache/
+build/
+!data/corpus/
+!data/corpus/**
+engineer_agent/

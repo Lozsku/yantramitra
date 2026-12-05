@@ -4,6 +4,8 @@ It is a real, persistent API (Firestore on Cloud Run), not an in-process mock. T
 agent talks to it over HTTP through CMMS_BASE_URL, so swapping in an SAP PM or Maximo
 adapter later is a config change. Supervisors use /board to watch and approve.
 """
+import datetime
+import hmac
 import json
 import os
 import time
@@ -12,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
-from . import config
+from . import auth, config
 from .store import get_store
 
 router = APIRouter(prefix="/api/cmms", tags=["maintenance-api"])
@@ -25,12 +27,20 @@ def _check_key(key: Optional[str]):
 
 def seed_if_empty():
     st = get_store()
+    with open(os.path.join(config.DATA_DIR, "history.json")) as f:
+        data = json.load(f)
     if not st.list("spares"):
-        with open(os.path.join(config.DATA_DIR, "history.json")) as f:
-            for sp in json.load(f)["spares"]:
-                st.put("spares", sp["part_no"], sp)
+        for sp in data["spares"]:
+            st.put("spares", sp["part_no"], sp)
     if st.get("counters", "ids") is None:
         st.put("counters", "ids", {"wo": 51876, "ptw": 1191})
+    # Past work orders live in the system of record too, so history and new work orders come from one place.
+    for wo in data["work_orders"]:
+        if st.get("work_orders", wo["id"]) is None:
+            ts = datetime.datetime.fromisoformat(wo["date"]).replace(tzinfo=datetime.timezone.utc).timestamp()
+            st.put("work_orders", wo["id"], {**wo, "status": wo["status"].upper(), "priority": wo.get("priority", "P2"),
+                                             "requested_by": "history import", "language": None, "reserved": None,
+                                             "created_at": ts})
 
 
 _seeded = False
@@ -57,6 +67,7 @@ class WorkOrderIn(BaseModel):
     requested_by: str = "voice-agent"
     language: Optional[str] = None
     evidence: list = []
+    confirmation: Optional[str] = None  # the technician's words that approved the read-back
 
 
 class PermitIn(BaseModel):
@@ -65,12 +76,16 @@ class PermitIn(BaseModel):
     hazards: str = "HT motor, rotating equipment"
     work_order_id: Optional[str] = None
     requested_by: str = "voice-agent"
+    confirmation: Optional[str] = None
 
 
 @router.get("/work-orders")
-def list_work_orders():
+def list_work_orders(asset_id: Optional[str] = None):
     _ensure_seeded()
-    return sorted(get_store().list("work_orders"), key=lambda w: -w["created_at"])
+    wos = get_store().list("work_orders")
+    if asset_id:
+        wos = [w for w in wos if w.get("asset_id") == asset_id]
+    return sorted(wos, key=lambda w: -w["created_at"])
 
 
 @router.get("/work-orders/{wo_id}")
@@ -141,12 +156,36 @@ def request_permit(body: PermitIn, x_api_key: Optional[str] = Header(None)):
     return p
 
 
-@router.post("/permits/{ptw_id}/approve")
-def approve_permit(ptw_id: str, approver: str = "shift in-charge"):
-    """Called from the supervisor board. A human approves; the agent cannot."""
+@router.get("/permits/{ptw_id}")
+def get_permit(ptw_id: str):
     p = get_store().get("permits", ptw_id)
     if not p:
         raise HTTPException(404, "permit not found")
+    return p
+
+
+def _supervisor(authorization: Optional[str], pin: Optional[str]) -> str:
+    """Name of the person approving, or 401/403. The agent's API key is deliberately not accepted here."""
+    if authorization and authorization.lower().startswith("bearer "):
+        user = auth.verify(authorization.split(" ", 1)[1].strip())
+        if not user:
+            raise HTTPException(401, "sign-in not valid")
+        if not user.get("email_verified") or (user.get("email") or "").lower() not in config.SUPERVISOR_EMAILS:
+            raise HTTPException(403, f"{user.get('email')} is not a shift in-charge")
+        return f"{user['name']} ({user['email']})"
+    if pin and config.SUPERVISOR_PIN and hmac.compare_digest(pin.encode(), config.SUPERVISOR_PIN.encode()):
+        return "shift in-charge (PIN)"
+    raise HTTPException(401, "only a shift in-charge can approve: sign in or enter the supervisor PIN")
+
+
+@router.post("/permits/{ptw_id}/approve")
+def approve_permit(ptw_id: str, authorization: Optional[str] = Header(None),
+                   x_supervisor_pin: Optional[str] = Header(None)):
+    """Called from the supervisor board. A person approves; the agent cannot."""
+    approver = _supervisor(authorization, x_supervisor_pin)
+    p = get_permit(ptw_id)
+    if p["status"] != "PENDING_APPROVAL":
+        raise HTTPException(409, f"permit is {p['status']}")
     p["status"] = "APPROVED"
     p["approved_by"] = approver
     p["approved_at"] = time.time()

@@ -23,7 +23,7 @@ def architecture():
     s.box(1030, 100, 240, 100, "Firestore", fill="green", sub="work orders, spares,\npermits", shape="ellipse")
     s.box(1010, 250, 290, 390, "Vertex AI", fill="#f3f0ff", stroke="violet", style="dashed", title_top=True)
     s.box(1040, 300, 230, 80, "Gemini Flash", fill="violet", sub="gemini-3.8-flash", fs=19)
-    s.box(1040, 410, 230, 80, "Embeddings", fill="violet", sub="gemini-embedding-001", fs=19)
+    s.box(1040, 410, 230, 80, "Vertex AI Search", fill="violet", sub="plant documents", fs=19)
     s.box(1040, 530, 230, 90, "Gemini Live API", fill="violet", sub="gemini-3.8-live\nnative audio", fs=19)
     # arrows
     s.arrow([(252, 440), (338, 440)], "audio +\nevents", both=True, label_at=(295, 455))
@@ -82,32 +82,32 @@ def confirm_flow():
     s.box(320, 330, 220, 90, "Cancelled", fill="grey", sub="\"no\" or cancel_action")
     s.box(640, 330, 220, 90, "Refused", fill="red", sub="e.g. 409 out of stock,\nagent says so")
     s.arrow([(252, 170), (318, 170)])
-    s.arrow([(542, 160), (638, 160)], "yes, in a new\ntechnician turn", label_at=(610, 66))
+    s.arrow([(542, 160), (638, 160)], "a yes, heard in a\nnew technician turn", label_at=(610, 66))
     s.arrow([(862, 170), (958, 170)], "created")
     s.arrow([(1070, 222), (1070, 328)], "status OPEN", label_at=(1140, 262))
     s.arrow([(430, 222), (430, 328)])
     s.arrow([(750, 222), (750, 328)])
     # self loop: blocked
-    s.arrow([(380, 118), (380, 70), (480, 70), (480, 118)], "same-turn confirm: BLOCKED, ask and wait",
+    s.arrow([(380, 118), (380, 70), (480, 70), (480, 118)], "same turn, a no, or no clear yes: BLOCKED",
             stroke="red", label_at=(300, 38), label_color="#e03131")
     s.box(30, 470, 1150, 70, "", fill="#f8f9fa", stroke="grey", style="dashed", sw=1)
-    s.text(50, 486, "Permits stop at PENDING_APPROVAL: only a supervisor can approve them on the board, never the agent.", fs=18)
+    s.text(50, 486, "Permits stop at PENDING_APPROVAL: only a shift in-charge (Google sign-in or PIN) approves them on the board.", fs=18)
     s.save(OUT + "confirm_execute_verify.excalidraw")
 
 
 def retrieval():
     s = Scene(14)
-    s.box(30, 130, 240, 110, "Query from Gemini", fill="violet", sub="\"vibration impeller\nkiln ID fan\"")
-    s.box(340, 60, 270, 110, "Keyword score", fill="white", sub="tokens + plant synonyms\n(vib, kampan: vibration)")
-    s.box(340, 210, 270, 110, "Embedding score", fill="white", sub="gemini-embedding-001\nmultilingual")
-    s.box(680, 130, 230, 110, "Combine", fill="blue", sub="+ boost if the asset\nmatches")
-    s.box(980, 120, 270, 130, "Top 3 passages", fill="green", sub="with IDs to cite:\nMAN-IDF-01 §6.3,\nWO-48213, SOP-LOTO-03")
-    s.arrow([(272, 170), (338, 115)])
-    s.arrow([(272, 200), (338, 265)])
-    s.arrow([(612, 115), (678, 170)])
-    s.arrow([(612, 265), (678, 200)])
-    s.arrow([(912, 185), (978, 185)])
-    s.text(340, 340, "Sources: 8 manual sections, SOPs and shift logs + every past work order", fs=16, color="#495057")
+    s.box(30, 130, 240, 110, "Query from Gemini", fill="violet", sub="\"DE bearing greased\nrecently? KL2-IDF-01\"")
+    s.box(340, 40, 300, 120, "Vertex AI Search", fill="blue", sub="yantramitra-plant-search\nlayout parser, 200-token\nchunks, relevance threshold")
+    s.box(340, 210, 300, 110, "Local fallback", fill="white", sub="keywords + synonyms +\nmultilingual embeddings", style="dashed")
+    s.box(710, 130, 250, 120, "Rank", fill="blue", sub="+ this month's chats and\ntickets, max 2 per\ndocument, cite sections")
+    s.box(1030, 120, 260, 140, "Up to 4 passages", fill="green", sub="WIKI-KL2-IDF-01 (root cause)\nCHAT-MECH-L2-2026-11 (te)\nMAN-IDF-01 §6.5, §7.2\nor nothing: say so")
+    s.arrow([(272, 170), (338, 100)])
+    s.arrow([(272, 200), (338, 265)], "if search fails", label_at=(250, 300))
+    s.arrow([(642, 100), (708, 170)])
+    s.arrow([(642, 265), (708, 210)])
+    s.arrow([(962, 190), (1028, 190)])
+    s.text(340, 350, "Corpus: 3 manuals + 4 SOPs (PDF), 3 wiki pages, 3 Telugu / Hindi chats and logs, 6 tickets (HTML)", fs=16, color="#495057")
     s.save(OUT + "knowledge_search.excalidraw")
 
 

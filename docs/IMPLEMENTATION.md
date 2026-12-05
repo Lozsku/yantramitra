@@ -105,12 +105,12 @@ All tools are declared in `app/tools.py: DECLARATIONS` and executed by `ToolBox.
 | Tool | Reads or writes | What it does |
 |---|---|---|
 | `get_asset_status` | read | Live readings, limits and active alarms for a machine named in speech. |
-| `search_knowledge` | read | Top 3 passages from manuals, SOPs, shift logs and past work orders, with IDs for citation. |
-| `get_work_order_history` | read | Past work orders for the machine: problem, cause, action, downtime. |
+| `search_knowledge` | read | Up to 4 passages from manuals, SOPs, the reliability wiki, shift chats and past work orders (Vertex AI Search), with IDs for citation. Returns nothing when nothing is relevant. |
+| `get_work_order_history` | read | Work orders for the machine from the maintenance API, newest first, including ones raised minutes ago. |
 | `check_spare_stock` | read | Stock and location of a part from the maintenance API. |
 | `propose_work_order` | draft only | Builds a work order draft and a read-back sentence. Writes nothing. |
 | `propose_permit` | draft only | Builds a permit-to-work request with hazards. Writes nothing. |
-| `confirm_action` | **write** | Executes a draft, only after the technician has answered the read-back. |
+| `confirm_action` | **write** | Executes a draft, only after the technician has said yes to the read-back (checked on the transcript). |
 | `cancel_action` | none | Drops a draft. |
 
 Every result goes back to Gemini as structured JSON, and a copy goes to the browser for the agent actions panel, with the time each tool took.
@@ -124,10 +124,15 @@ The idea round promised that the agent would never act without a spoken yes. A r
 How it works in `app/tools.py`:
 
 1. **Confirm.** `propose_*` stores the draft with the current user turn number and returns a `read_back` sentence that Gemini speaks: *"P1 work order for Kiln-2 ID fan: replace DE bearing, reserve 1 x 22220 E. Shall I create it?"* The browser shows a green "Waiting for your yes" card. Nothing is written.
-2. **Gate.** The server counts technician turns (`note_user_turn()` runs on voice activity or a typed message). `confirm_action` checks `user_turns > draft.turn`. If the technician has not spoken since the read-back, it returns `BLOCKED` and the model has to ask.
-3. **Execute.** The draft is POSTed to the maintenance API with the API key.
-4. **Verify.** For work orders, the tool reads the record back with a GET and checks it is `OPEN` before returning `verified: true`. Only then does the agent say it is done, and the card turns blue with the work order number.
-5. **Permits need a person.** A permit is created as `PENDING_APPROVAL`. Only a supervisor can approve it on the board. The agent cannot.
+2. **Gate: a new turn, and a yes in it.** The server counts technician turns (`note_user_turn()` runs on voice activity or a typed message) and keeps what was heard in each turn (the speech transcript or the typed text). `confirm_action` first checks `user_turns > draft.turn`, then reads the technician's latest answer (`app/consent.py`):
+   * common yes and no words in Telugu, Hindi, Tamil, Marathi and English, in both scripts, decide clear answers at once (*avunu*, *haan kar do*, *ஆமா* / *vaddu*, *nahi*, *नको*);
+   * anything mixed or unclear (*"haan, lekin P2 rakho"*, *"problem ledu, chey"*, a garbled transcript) goes to Gemini Flash-Lite with the read-back for a one-word YES / NO / UNCLEAR;
+   * only YES passes. NO returns `BLOCKED` with what was heard, so the agent cancels and proposes the change; UNCLEAR makes it ask again. If the classifier is slow or down the answer is UNCLEAR: a missed yes costs one question, a missed no would cost a wrong record.
+
+   Before this, the gate only checked that the technician had spoken, so "no, make it P1" followed by a hasty `confirm_action` would have created the record.
+3. **Execute.** The draft is POSTed to the maintenance API with the API key and the technician's exact words (`confirmation`), so every record shows what was said to approve it.
+4. **Verify.** The tool reads the record back with a GET (`OPEN` for a work order, `PENDING_APPROVAL` for a permit) before returning `verified: true`. Only then does the agent say it is done, and the card turns blue with the record number. If the read-back fails, the agent says the record could not be confirmed.
+5. **Permits need a person.** A permit is created as `PENDING_APPROVAL`. Only a shift in-charge can approve it on the board: a Google account listed in `SUPERVISOR_EMAILS`, or someone with the supervisor PIN. The agent's API key is not accepted for approval, so the agent cannot approve its own request.
 6. **Refuse, don't promise.** If a part is out of stock, the API returns 409 and the agent says so instead of creating a work order that cannot be done.
 
 | Read-back, waiting for yes | After "Haan, kar do": created and verified |
@@ -140,14 +145,14 @@ How it works in `app/tools.py`:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/work-orders` | List work orders (optionally by asset). |
+| GET | `/work-orders?asset_id=` | List work orders, newest first, optionally for one machine. Past work orders are seeded here too, so history and new records come from one system. |
 | GET | `/work-orders/{id}` | Read one work order (used for verification). |
 | POST | `/work-orders` | Create a work order and reserve spares. Needs `X-API-Key`. |
 | PATCH | `/work-orders/{id}` | Update status. Needs `X-API-Key`. |
 | GET | `/spares`, `/spares/{part}` | Stock, reserved quantity and store location. |
-| GET | `/permits` | List permits. |
+| GET | `/permits`, `/permits/{id}` | List permits; read one (used for verification). |
 | POST | `/permits` | Create a permit request. Needs `X-API-Key`. |
-| POST | `/permits/{id}/approve` | Supervisor approval. |
+| POST | `/permits/{id}/approve` | Shift in-charge approval: `Authorization: Bearer <Google ID token>` of an account in `SUPERVISOR_EMAILS`, or `X-Supervisor-Pin`. 401 otherwise; 409 if already approved. |
 
 Storage is pluggable (`app/store.py`): Firestore in production, SQLite for local runs and tests. IDs come from atomic counters (work orders start at WO-51876, permits at PTW-1191). The store seeds itself on first use, so a new deployment works without a manual step.
 
@@ -159,16 +164,31 @@ Because the agent reaches this API only over HTTP, a real deployment would put a
 
 ## 8. Knowledge retrieval
 
-`app/knowledge.py` searches manual sections, SOPs, shift logs and every past work order (turned into a short text record).
+The problem statement asks for answers from documents, tickets, wikis and chats, in several languages. The plant corpus in `data/corpus/` has all four, written for the demo plant:
 
-<p align="center"><img src="diagrams/knowledge_search.png" alt="Knowledge search flow" width="860"></p>
+| Source | Files | Published as | Example |
+|---|---|---|---|
+| Equipment manuals | 3 | PDF | ID fan manual: lubrication table, vibration limits, troubleshooting, bearing replacement, bolt torques |
+| SOPs | 4 | PDF | lockout tagout, greasing, permit to work, confined space entry |
+| Reliability wiki | 3 | HTML | Kiln-2 ID fan bad-actor page with the Nov 2025 root cause; critical spares and lead times; floor words |
+| Shift chats and logs | 3 | HTML | Telugu mechanical group chat, Hindi electrical group chat, a Telugu shift log |
+| Tickets | 6 | HTML | every past work order, with the fitter's notes |
 
-* **Keyword scoring always works,** even offline, and includes a small synonym list for plant words people actually say.
-* **Embeddings are added when Vertex AI is reachable,** so a Telugu or Hindi query can still land on an English manual page.
-* **Asset filtering** boosts passages for the machine being discussed.
-* **Every passage carries an ID.** Gemini is told to cite it, and the browser shows the cited items in the Sources panel.
+**Vertex AI Search.** `scripts/setup_search.py` renders the corpus (manuals and SOPs as PDFs), uploads it to `gs://<project>-plant-docs`, and indexes it in a Vertex AI Search data store with the layout parser (tables and headings kept) and 200-token layout-based chunks. `search_knowledge` queries the search app `yantramitra-plant-search` in chunk mode, so each result is a passage, not a whole document. This is the same kind of data store a Gemini Enterprise app searches (see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md)).
 
-In production this same tool would query Gemini Enterprise data stores over the plant's real document library (see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md)).
+On top of the search ranking, `app/knowledge.py`:
+
+* **cites the section**: the parser keeps headings in every chunk, so a passage becomes `MAN-IDF-01 §6.5, §7.2` or `WIKI-KL2-IDF-01 (November 2025 DE bearing failure: root cause)`;
+* **gives this month's field reports a small boost**: a chat from this week about a blocked grease nipple matters more than a manual page about greasing in general;
+* **keeps one slot for the machine's latest field report**: when a machine is named, its best chat or ticket from the last `RECENT_DAYS` days (30) that passed the relevance threshold takes the last of the four slots if the manuals outscored it. Without this, a query the model happened to word like a manual lookup ("DE bearing greasing schedule") returned only manual and wiki pages, and the agent answered "last greased July 2025" from the work order history. With it, the live agent answered from the 28 November chat in 3 of 3 runs;
+* **keeps at most two passages per document**, so a long manual cannot crowd out the chat or the ticket;
+* **returns nothing when nothing is relevant** (relevance threshold), and the agent is told to say so instead of answering from general knowledge.
+
+**Across languages.** The Telugu chat is stored in Telugu. Asked in English *"was the ID fan DE bearing greased recently?"*, the search returns that chat second, and the agent reports what it says: the grease nipple has been jammed since 28 November and the bearing has not been greased. Together with the live DE bearing temperature (rising towards 80 °C) and manual §6.5 (*a rise of more than 10 °C a day with normal vibration usually means a lubrication problem*), that is the actual diagnosis.
+
+**Offline fallback.** If Vertex AI Search is not configured or fails, the same files are searched locally: keyword scoring with plant synonyms, plus multilingual Gemini embeddings when Vertex AI is reachable. The same threshold, recency and per-document rules apply. Tests use this path.
+
+To change a document, edit it in `data/corpus/` and run `PROJECT_ID=<project> python scripts/setup_search.py` again (it re-imports and removes deleted documents).
 
 ## 9. Finding the right machine in noisy speech
 
@@ -272,13 +292,18 @@ Details are in [COSTS.md](COSTS.md).
 
 ## 15. Testing
 
-**Offline tests** (`pytest -q`, 16 tests, no network needed):
+**Offline tests** (`pytest -q`, 22 tests, no network needed):
 
 * Asset lookup, including garbled names, and live readings.
-* Knowledge search finds the right troubleshooting section and past work orders.
+* Knowledge search finds the right troubleshooting section, bearing replacement and spares pages; an off-topic question returns nothing; the corpus has manuals, SOPs, wiki, chats and tickets in English, Telugu and Hindi.
 * Maintenance API writes are refused without the API key.
 * The confirm gate blocks a same-turn confirm, then creates and verifies the record after a new turn.
-* Permits need human approval; out-of-stock spares are refused.
+* The confirm gate needs a yes: "nahi, P1 chahiye" is blocked as a no, an unclear reply is blocked with a request to ask again, a Telugu "అవును, చేయండి" goes through and is stored on the record.
+* Yes and no words in five languages and both scripts, including "yes, but..." replies that must go to the classifier.
+* History comes from the maintenance API: a work order created a moment ago is first in the machine's history.
+* Permits need a shift in-charge: no credentials, the agent's API key, a wrong PIN and a forged Google token are all refused; the PIN approves once.
+* Out-of-stock spares are refused.
+* A hedged model call returns the fast duplicate when the first request hangs.
 * The whole WebSocket voice loop against a scripted fake Gemini Live session (greeting, speech, tool call, spoken answer, interruption).
 * A dropped Gemini connection resumes with the earlier conversation.
 * Memory survives a closed session: a new session on the same browser gets the earlier conversation, and "New conversation" clears it.
@@ -300,9 +325,10 @@ Details are in [COSTS.md](COSTS.md).
 | Mid-answer interruptions handled | **3 of 3** (every noise level) |
 | Median time from end of speech to first spoken word | **1.8 s** (measured over all runs) |
 | Tool latency (maintenance API write + read-back) | about 120 to 220 ms |
-| Work orders created only after a spoken yes | enforced by code; same-turn confirms blocked in tests |
-| Records verified by read-back before the agent says "done" | every work order |
-| Offline tests | 16 of 16 passing |
+| Work orders created only after a spoken yes | enforced by code: a new turn and a yes in it, checked on the transcript |
+| Records verified by read-back before the agent says "done" | every work order and permit |
+| Permit approval | only a shift in-charge (Google account or PIN); the agent's key is refused |
+| Offline tests | 22 of 22 passing |
 
 What this shows against the reviewers' two asks:
 
@@ -316,7 +342,7 @@ What this shows against the reviewers' two asks:
 | Latency is about 1.8 s, not the under 1 s goal from the idea round. Most of it is the 500 ms end-of-speech wait plus tool round trips. | Speak a short acknowledgement while tools run; tune the silence wait per site; move the Live endpoint closer to India when available. |
 | Noise is synthetic. | Record 30 minutes at a working kiln and rerun the same test set (drop the file in `eval/audio/plant_noise.wav`). |
 | Plant data is synthetic. | Connect a real historian (OPC UA or PI) behind `plant.py`, and an SAP PM or Maximo adapter behind the maintenance API. |
-| Gemini Enterprise is designed for but not switched on. | Register the text agent and the knowledge tool with Gemini Enterprise once a plant tenant exists (see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md)). |
+| Gemini Enterprise: the documents are in a Vertex AI Search data store and the ADK engineer agent is built, but neither is registered in a Gemini Enterprise app yet (needs a subscription). | Deploy `engineer_agent/` to Agent Engine and add it and the data store to a Gemini Enterprise app (see [GEMINI_ENTERPRISE.md](GEMINI_ENTERPRISE.md)). |
 | Reconnects replay a summary, not the full session. | Use Live API session resumption handles for a seamless reconnect. |
 | Sign-in is optional so the demo stays open. | Require sign-in (Workspace or the plant's SSO through OIDC) before any write in production. |
 
@@ -329,19 +355,22 @@ app/
   memory.py      conversation memory per person or browser, for one shift
   auth.py        optional Google sign-in (ID token verification)
   tools.py       tool declarations, ToolBox, confirm gate, verification
+  consent.py     did the technician say yes? (word lists in 5 languages, then Gemini Flash-Lite)
+  hedge.py       hedged model calls: race a duplicate when the first request is slow
   prompts.py     system prompt and greeting
   plant.py       assets, simulated readings and alarms, fuzzy machine lookup
-  knowledge.py   hybrid keyword + embedding search with citations
+  knowledge.py   Vertex AI Search over the plant corpus, local hybrid fallback, citations
   cmms.py        maintenance REST API (work orders, spares, permits)
   store.py       Firestore and SQLite storage
-  textagent.py   typed questions through Gemini Flash with read-only tools
+  textagent.py   typed questions (/api/chat) through Gemini Flash with read-only tools
+engineer_agent/  the same read-only agent in ADK, with Vertex AI Search grounding, for Agent Engine / Gemini Enterprise
   guard.py       session, IP and daily limits, pause switch
   config.py      settings from environment variables
 static/          technician app and supervisor board
-data/            synthetic assets, manuals, SOPs, shift logs, work-order history
+data/            synthetic assets and work-order history; corpus/ manuals, SOPs, wiki, chats
 eval/            test set, audio generation, live evaluation, report
 cost_guard/      budget kill switch Cloud Function
-scripts/         cost guard setup and deployment
+scripts/         cost guard setup, deployment, corpus build and Vertex AI Search setup
 tests/           offline tests
 docs/            this guide, evaluation, costs, Gemini Enterprise notes
 ```
