@@ -8,6 +8,23 @@
 
   function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+  // ---------- phones: one section at a time (Chat, Machine, Plant, Agent); the mic bar stays at the bottom ----------
+  const phone = window.matchMedia("(max-width: 760px)");
+  function showTab(name) {
+    document.body.dataset.tab = name;
+    document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === name); if (b.dataset.tab === name) b.classList.remove("new"); });
+    if (name === "chat") convo.scrollTop = 1e9;
+    try { sessionStorage.setItem("ym_tab", name); } catch (e) {}
+  }
+  // Something changed in a section you are not looking at: put a dot on its tab.
+  function notifyTab(name) {
+    if (!phone.matches || document.body.dataset.tab === name) return;
+    const b = document.querySelector(`#tabs button[data-tab="${name}"]`); b && b.classList.add("new");
+  }
+  $("tabs").onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); };
+  try { const t = sessionStorage.getItem("ym_tab"); if (t) showTab(t); } catch (e) {}
+  if (phone.matches) $("typeInput").placeholder = "Type a question";
+
   // ---------- the plant: every machine, which one the agent is on, which one you are looking at ----------
   const LABELS = { vibration_mm_s: "Vibration mm/s", de_bearing_temp_c: "DE bearing °C", nde_bearing_temp_c: "NDE bearing °C",
     motor_current_a: "Motor current A", pressure_bar: "Pressure bar", oil_temp_c: "Oil °C", filter_dp_bar: "Filter ΔP bar" };
@@ -22,14 +39,92 @@
     try {
       const list = await (await fetch("/api/plant")).json();
       plant = Object.fromEntries(list.map((a) => [a.asset_id, a]));
+      await refreshHistory5();
       renderPlant(); renderAssetCard(); renderTrail();
     } catch (e) {}
   }
+
+  // ---------- how each reading behaved over the last few minutes ----------
+  let trendMinutes = 5, hist = null, histSeq = 0, agentLooked = null;  // agentLooked: {asset, minutes, until}
+  try { trendMinutes = +sessionStorage.getItem("ym_trend_min") || 5; } catch (e) {}
+  // Only the newest request counts: switching machine or window while one is loading must not show stale data.
+  async function refreshHistory5() {
+    const id = shown(); if (!id) return;
+    const my = ++histSeq;
+    try {
+      const h = await (await fetch(`/api/plant/${encodeURIComponent(id)}/history?minutes=${trendMinutes}`)).json();
+      if (my === histSeq && h.asset_id) hist = h;
+    } catch (e) {}
+  }
+  function setTrendWindow(m) {
+    trendMinutes = m; try { sessionStorage.setItem("ym_trend_min", String(m)); } catch (e) {}
+    document.querySelectorAll("#trendWin button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.min === m)));
+    refreshHistory5().then(renderAssetCard);
+  }
+  $("trendWin").onclick = (e) => { const b = e.target.closest("button[data-min]"); if (b) setTrendWindow(+b.dataset.min); };
+  document.querySelectorAll("#trendWin button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.min === trendMinutes)));
+  const fmtAgo = (s) => s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ${s % 60 ? (s % 60) + " s " : ""}ago`;
+  const TREND_WORD = { rising: "▲ rising", falling: "▼ falling", steady: "● steady", spiking: "⚡ spiking" };
+
+  // One reading over the window: a 2px line with a light wash, the alarm limit as a labelled hairline,
+  // a dot on the current value and on each peak past the alarm. Hover or drag for the value at any moment.
+  function sparkline(tag, h) {
+    const ys = h.series[tag], ts = h.t, st = h.tags[tag]; if (!ys || ys.length < 2) return "";
+    const W = 160, H = 46, top = 6, bot = 6;
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    const lim = st.alarm_limit, span0 = Math.max(hi - lo, Math.abs(hi) * 0.02, 0.01);
+    // Show the alarm line when it is close enough to the data to say something; otherwise name it in the label.
+    const showLim = lim != null && lim <= hi + span0 * 1.5 && lim >= lo - span0 * 1.5;
+    if (showLim) { lo = Math.min(lo, lim); hi = Math.max(hi, lim); }
+    // At least 8% of the value tall, so the normal flicker of a steady reading does not look like a swing.
+    const minSpan = Math.abs((lo + hi) / 2) * 0.08;
+    if (hi - lo < minSpan) { const mid = (hi + lo) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
+    const pad = (hi - lo) * 0.08 || 0.01; lo -= pad; hi += pad;
+    const x = (i) => (i / (ys.length - 1)) * W, y = (v) => top + (1 - (v - lo) / (hi - lo)) * (H - top - bot);
+    const pts = ys.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const peaks = (st.excursions || []).map((ev) => {
+      const i = ts.findIndex((tt) => -tt <= ev.ago_s); if (i < 0) return "";
+      let j = i, best = i; while (j < ys.length && (st.limit_side === "low" ? ys[j] <= lim : ys[j] >= lim)) { if (st.limit_side === "low" ? ys[j] < ys[best] : ys[j] > ys[best]) best = j; j++; }
+      return dot(x(best), y(ys[best]), "peak");
+    }).join("");
+    const label = `${LABELS[tag] || tag}, last ${h.minutes} min: ${st.trend}, from ${st.first} to ${st.now}, range ${st.min} to ${st.max}` +
+      (st.excursion_count ? `, past alarm ${lim} ${st.excursion_count} times` : "");
+    return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}" data-tag="${esc(tag)}">
+      ${showLim ? `<line class="lim" x1="0" x2="${W}" y1="${y(lim).toFixed(1)}" y2="${y(lim).toFixed(1)}"/>` : ""}
+      <polygon class="wash" points="0,${H} ${pts} ${W},${H}"/>
+      <polyline class="line" points="${pts}"/>${peaks}
+      ${dot(W, y(ys[ys.length - 1]), "end")}
+      <line class="cross hidden" x1="0" x2="0" y1="0" y2="${H}"/></svg>` +
+      (showLim ? `<span class="limlabel" style="top:${(y(lim) / H * 100).toFixed(0)}%">alarm ${lim}</span>` : "");
+  }
+  // The chart stretches to its tile, so dots are round-capped zero-length strokes (they stay round), with a white ring.
+  function dot(cx, cy, cls) {
+    const c = `x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"`;
+    return `<line class="ring" ${c}/><line class="dot ${cls}" ${c}/>`;
+  }
+  // Crosshair and tooltip, shared by every tile (event delegation survives the 5 s re-render).
+  const tip = document.createElement("div"); tip.className = "sparktip hidden"; document.body.appendChild(tip);
+  function sparkHover(e) {
+    const svg = e.target.closest && e.target.closest("svg.spark");
+    if (!svg || !hist || !hist.series[svg.dataset.tag]) { tip.classList.add("hidden"); document.querySelectorAll(".spark .cross").forEach((c) => c.classList.add("hidden")); return; }
+    const r = svg.getBoundingClientRect(), ys = hist.series[svg.dataset.tag];
+    const i = Math.max(0, Math.min(ys.length - 1, Math.round(((e.clientX - r.left) / r.width) * (ys.length - 1))));
+    const cross = svg.querySelector(".cross"), cx = (i / (ys.length - 1)) * 160;
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.classList.remove("hidden");
+    const tag = svg.dataset.tag, lim = hist.tags[tag].alarm_limit, side = hist.tags[tag].limit_side, v = ys[i];
+    const past = lim != null && (side === "low" ? v <= lim : v >= lim);
+    tip.innerHTML = `<b>${esc(v)}</b> ${esc((LABELS[tag] || tag).split(" ").pop())}<br><small>${esc(fmtAgo(-hist.t[i]))}${past ? " · past alarm " + esc(lim) : ""}</small>`;
+    tip.classList.remove("hidden");
+    tip.style.left = Math.min(window.innerWidth - 150, e.clientX + 12) + "px"; tip.style.top = (e.clientY - 46) + "px";
+  }
+  $("assetMetrics").addEventListener("pointermove", sparkHover);
+  $("assetMetrics").addEventListener("pointerleave", sparkHover);
   function renderPlant() {
     const ids = Object.keys(plant), alarms = ids.filter((id) => level(plant[id]) !== "ok").length;
     $("plantCount").textContent = `· ${ids.length} machines`;
     const sum = $("plantSummary");
     sum.className = "pill " + (alarms ? "bad" : "ok"); sum.textContent = alarms ? `${alarms} in alarm` : "all normal";
+    $("tabAlarms").textContent = alarms || "";
     $("plantList").innerHTML = ids.map((id) => {
       const a = plant[id], lv = level(a), main = Object.entries(a.values)[0] || [];
       const tags = [id === focusAsset ? `<span class="tag focus">Agent focus</span>` : "",
@@ -44,8 +139,10 @@
   $("plantList").onclick = (e) => {
     const b = e.target.closest(".machine"); if (!b) return;
     viewAsset = b.dataset.id === focusAsset ? null : b.dataset.id; renderPlant(); renderAssetCard();
+    refreshHistory5().then(renderAssetCard);
+    if (phone.matches) showTab("machine");
   };
-  $("backToFocus").onclick = (e) => { e.preventDefault(); viewAsset = null; renderPlant(); renderAssetCard(); };
+  $("backToFocus").onclick = (e) => { e.preventDefault(); viewAsset = null; renderPlant(); renderAssetCard(); refreshHistory5().then(renderAssetCard); };
   function renderAssetCard() {
     const a = plant[shown()]; if (!a) return;
     const following = !viewAsset || viewAsset === focusAsset;
@@ -54,8 +151,21 @@
     $("backToFocus").classList.toggle("hidden", following || !focusAsset);
     $("assetName").textContent = a.name;
     const alarmTags = new Set(a.active_alarms.map((x) => x.tag));
-    $("assetMetrics").innerHTML = Object.entries(a.values).map(([k, v]) =>
-      `<div class="metric ${alarmTags.has(k) ? "alarm" : ""}"><small>${LABELS[k] || k}</small><b>${v}</b></div>`).join("");
+    const h = hist && hist.asset_id === a.asset_id ? hist : null;
+    $("trendNote").textContent = h && Object.values(h.tags).every((t) => t.trend === "steady" && !t.time_past_alarm_s)
+      ? `All readings steady and inside their limits for the last ${h.minutes} min.` : "";
+    const looked = agentLooked && agentLooked.asset === a.asset_id && Date.now() < agentLooked.until;
+    $("trendHead").innerHTML = h ? `Last ${h.minutes} min${looked ? ` <span class="tag focus">Agent looked at this</span>` : ""}` : "Readings";
+    $("assetMetrics").innerHTML = Object.entries(a.values).map(([k, v]) => {
+      const st = h && h.tags[k];
+      // Up is bad for a high limit and down is bad for a low one: the change is coloured by that, the trend word says it.
+      const bad = st && ((st.limit_side === "low" && st.change < 0) || (st.limit_side !== "low" && st.change > 0));
+      const moving = st && (st.trend === "rising" || st.trend === "falling");
+      const delta = st ? `<span class="delta ${moving ? (bad ? "worse" : "better") : ""}" title="Change over the last ${h.minutes} min">${st.change > 0 ? "+" : ""}${st.change}</span>` : "";
+      const word = st ? `<span class="tword ${st.trend}">${TREND_WORD[st.trend] || st.trend}${st.excursion_count && st.trend === "spiking" ? ` ×${st.excursion_count}` : ""}</span>` : "";
+      return `<div class="metric ${alarmTags.has(k) ? "alarm" : ""}"><small>${LABELS[k] || k}</small><div class="mrow"><b>${v}</b>${delta}</div>` +
+        (st ? `${word}<div class="sparkwrap">${sparkline(k, h)}</div>` : "") + `</div>`;
+    }).join("");
     const al = $("assetAlarm");
     if (a.active_alarms.length) { al.className = "pill bad"; al.textContent = a.active_alarms.map((x) => `${LABELS[x.tag] || x.tag} ${x.level}`).join(", "); }
     else { al.className = "pill ok"; al.textContent = "normal"; }
@@ -73,9 +183,10 @@
     if (!id) return;
     const changed = id !== focusAsset;
     focusAsset = id; viewAsset = null;
+    if (changed) refreshHistory5().then(renderAssetCard);
     convAssets = convAssets.filter((x) => x !== id).concat(id);
     renderPlant(); renderAssetCard(); renderTrail();
-    if (changed) { flash($("assetCard")); flash(document.querySelector(`.machine[data-id="${CSS.escape(id)}"]`)); }
+    if (changed) { flash($("assetCard")); flash(document.querySelector(`.machine[data-id="${CSS.escape(id)}"]`)); if (divider) notifyTab("machine"); }
     if (divider && changed) focusDivider(convo, id, from && from.id, via);
   }
   function focusDivider(box, id, fromId, via) {
@@ -87,7 +198,7 @@
   refreshPlant(); setInterval(refreshPlant, 5000);
 
   // ---------- the agent's tools: which exist, which is running now ----------
-  const TOOL_LABEL = { get_asset_status: "Live readings", search_knowledge: "Plant documents", get_work_order_history: "Work order history",
+  const TOOL_LABEL = { get_asset_status: "Live readings", get_reading_history: "Reading history", search_knowledge: "Plant documents", get_work_order_history: "Work order history",
     check_spare_stock: "Spare stock", propose_work_order: "Draft work order", propose_permit: "Draft permit",
     confirm_action: "Execute after yes", cancel_action: "Cancel draft" };
   const toolUses = {};
@@ -149,7 +260,7 @@
   }
 
   function onTool(ev) {
-    if (ev.type === "tool_call") { toolChip(ev.name, "busy"); toolLog(ev.name, esc(JSON.stringify(ev.args)), null); return; }
+    if (ev.type === "tool_call") { notifyTab("agent"); toolChip(ev.name, "busy"); toolLog(ev.name, esc(JSON.stringify(ev.args)), null); return; }
     const r = ev.result || {}, ok = !r.error;
     toolChip(ev.name, ok ? "ok" : "err");
     toolLog(ev.name + (ok ? " ✓" : " ✗"), esc(ok ? summarize(ev.name, r) : r.error), r._ms, ok);
@@ -167,10 +278,22 @@
       box.className = "confirm"; box.innerHTML = `<b>Waiting for your "yes"</b><div>${esc(r.read_back)}</div><small class="muted">Draft ${r.draft_id}: nothing has been written yet.</small>`;
     }
     if (ev.name === "confirm_action") {
-      if (r.status === "DONE") { const rec = r.record; box.className = "confirm done"; box.innerHTML = `<b>${rec.id} ${rec.status}</b><div>${esc(rec.action || rec.work || "")}</div><small>${r.verified ? "Verified by reading it back from the maintenance API" : ""}${rec.reserved ? ` · reserved ${rec.reserved.qty} × ${rec.reserved.part_no} (${rec.reserved.store})` : ""}</small>`; }
+      if (r.status === "DONE") { const rec = r.record; box.className = "confirm done"; box.innerHTML = `<b>${rec.id} ${rec.status}</b><div>${esc(rec.action || rec.work || "")}</div><small>${r.verified ? "Verified by reading it back from the maintenance API" : ""}${rec.reserved ? ` · reserved ${rec.reserved.qty} × ${rec.reserved.part_no} (${rec.reserved.store})` : ""}${evidenceNote(rec.evidence_attached)}</small>`; }
       else if (r.error) { box.className = "confirm"; box.innerHTML = `<b>Blocked</b><div>${esc(r.error)}</div>`; }
     }
     if (ev.name === "cancel_action") box.className = "confirm hidden";
+    if (ev.name === "get_reading_history" && r.asset_id) {
+      agentLooked = { asset: r.asset_id, minutes: r.minutes, until: Date.now() + 60000 };
+      viewAsset = r.asset_id === focusAsset ? null : viewAsset;
+      if ([5, 15, 30].includes(r.minutes)) setTrendWindow(r.minutes); else refreshHistory5().then(renderAssetCard);
+      flash($("assetCard")); notifyTab("machine");
+    }
+  }
+  function evidenceNote(e) {
+    if (!e) return "";
+    const parts = [e.readings && `${e.readings} readings`, e.trend && "the trend", e.sources && `${e.sources} source${e.sources > 1 ? "s" : ""}`,
+      e.past_work_orders && `${e.past_work_orders} past work orders`].filter(Boolean);
+    return parts.length ? `<br>Evidence for the supervisor: ${parts.join(", ")} and your words.` : "";
   }
   function summarize(name, r) {
     if (name === "get_asset_status") return `${r.name}: ` + Object.entries(r.values).map(([k, v]) => `${k}=${v}`).join(", ") + (r.active_alarms.length ? ` · ${r.active_alarms.length} alarm(s)` : "");
@@ -356,12 +479,13 @@
   }
   function showNoise() {
     const el = $("noise");
-    if (noiseDb == null) { el.className = "noise"; $("noiseText").textContent = "Background noise: measured when the mic is on"; return; }
+    if (noiseDb == null) { el.className = "noise"; $("noiseText").textContent = phone.matches ? "Noise: shown when the mic is on" : "Background noise: measured when the mic is on"; return; }
     const lv = noiseDb >= NOISE_LOUD_DB ? "loud" : noiseDb >= NOISE_MOD_DB ? "moderate" : "quiet";
     el.className = "noise " + lv;
     $("noiseText").textContent = `Background noise: ${lv} (${noiseDb} dB)` + (!micStream ? " · last measured" : lv === "loud" && pttMode ? " · noisy-area mode is on" : "");
   }
   function resetNoise() { noiseFrames = []; noiseLoudSince = 0; showNoise(); }
+  showNoise();
   $("noiseTipOn").onclick = () => { $("noiseTip").classList.add("hidden"); setPtt(true); sys("Noisy-area mode on: hold the mic button while you speak."); };
   $("noiseTipLater").onclick = () => {
     $("noiseTip").classList.add("hidden"); noiseSnoozedUntil = Date.now() + NOISE_SNOOZE_MS; noiseLoudSince = 0;
@@ -477,7 +601,7 @@
         break;
       case "focus": setFocus(ev.asset.id, { divider: true, from: ev.previous, via: ev.via }); break;
       case "input_transcript":
-        dropAudio = false; agentPending = true; closeHistory();
+        dropAudio = false; agentPending = true; closeHistory(); if (phone.matches && document.body.dataset.tab !== "chat") showTab("chat");
         if (!userBubble) { userBubble = bubble("user", ""); agentBubble = null; }
         if (!$("convTitle").textContent) $("convTitle").textContent = "· " + ev.text.slice(0, 70);
         userBubble.textContent += ev.text; convo.scrollTop = 1e9; break;

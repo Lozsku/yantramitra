@@ -12,7 +12,7 @@ from . import config
 from .hedge import hedged
 from .tools import DECLARATIONS, ToolBox
 
-READ_ONLY = {"get_asset_status", "search_knowledge", "get_work_order_history", "check_spare_stock"}
+READ_ONLY = {"get_asset_status", "get_reading_history", "search_knowledge", "get_work_order_history", "check_spare_stock"}
 SYSTEM = ("You help maintenance engineers in a cement plant. Use the tools for every plant fact, cite source ids, "
           "answer in the user's language, be brief. You cannot create work orders here; point them to the voice agent or CMMS.")
 

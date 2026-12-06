@@ -146,6 +146,7 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
     mode = "ptt" if hello.get("mode") == "ptt" else "vad"
     mem = memory.load(uid)
     tb = ToolBox(user_name=user["name"] if user else "", drafts=mem["drafts"])
+    tb.conversation_id = mem["id"]
     turn = Turn()
 
     async def send_event(ev: dict):

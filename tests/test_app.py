@@ -103,6 +103,32 @@ def test_confirm_gate_blocks_same_turn_then_creates_and_verifies(fresh_store):
     assert sp["reserved"] == 1
 
 
+def test_record_carries_the_evidence_it_was_based_on(fresh_store):
+    async def flow():
+        tb = tools.ToolBox()
+        tb.conversation_id = "c0123456789ab"
+        tb.note_user_turn()
+        tb.note_user_text("Kiln ID fan DE bearing hot, greasing kab hua tha?")
+        await tb.run("get_asset_status", {"asset": "kiln fan"})
+        await tb.run("search_knowledge", {"query": "ID fan DE bearing temperature high greasing", "asset": "KL2-IDF-01"})
+        await tb.run("get_work_order_history", {"asset": "KL2-IDF-01"})
+        p = await tb.run("propose_work_order", {"asset": "KL2-IDF-01", "problem": "DE bearing hot", "action": "regrease DE bearing"})
+        tb.note_user_turn()
+        tb.note_user_text("haan, bana do")
+        done = await tb.run("confirm_action", {"draft_id": p["draft_id"]})
+        assert done["status"] == "DONE"
+        att = done["record"]["evidence_attached"]
+        assert "evidence" not in done["record"] and att["readings"] == 4 and att["sources"] >= 1 and att["past_work_orders"] >= 1
+        return done["record"]["id"]
+
+    wo = fresh_store.get(f"/api/cmms/work-orders/{asyncio.run(flow())}").json()
+    ev = wo["evidence"]
+    assert ev["readings"]["values"]["vibration_mm_s"] > 4.5 and any("vibration_mm_s HIGH" in a for a in ev["readings"]["alarms"])
+    assert ev["sources"] and all(x["source"] and x["title"] for x in ev["sources"])
+    assert ev["past_work_orders"][0].startswith("WO-") and ev["conversation_id"] == "c0123456789ab"
+    assert wo["confirmation"] == "haan, bana do"
+
+
 def test_permit_needs_human_approval(fresh_store, monkeypatch):
     async def flow():
         tb = tools.ToolBox()
@@ -657,3 +683,35 @@ def test_focus_follows_the_machine_being_discussed():
     assert prev["id"] == "RM2-BHF-01" and mem["assets"] == ["RM2-BHF-01", "KL2-IDF-01"]
     assert [l[0] for l in mem["lines"]] == ["focus", "focus"]
     assert live.focus_of({"asset": "kiln fan"}, {"error": "x"}) is None
+
+
+def test_reading_history_shows_what_one_reading_hides(fresh_store, monkeypatch):
+    # Cooler fan 3: a moment between surges looks normal, the last 5 minutes do not.
+    import math
+    t = math.ceil((plant._T0 + 600) / plant.SURGE_EVERY_S) * plant.SURGE_EVERY_S + 60  # 60 s after a surge started
+    monkeypatch.setattr(plant.time, "time", lambda: t)
+    now = plant.readings("CL2-CF-03")
+    assert now["values"]["motor_current_a"] < 540 and not now["active_alarms"]
+    h = plant.history("CL2-CF-03", 5)
+    cur = h["tags"]["motor_current_a"]
+    assert cur["trend"] == "spiking" and len(cur["excursions"]) == 2 and cur["max"] > 540
+    assert "past its alarm 540 2 times" in h["summary"]
+    assert h["tags"]["de_bearing_temp_c"]["trend"] == "steady"
+    assert len(h["t"]) == 151 and h["t"][-1] == 0 and h["step_s"] == 2 and max(h["series"]["motor_current_a"]) > 540
+    # Kiln-2 ID fan: past its alarm the whole window
+    k = plant.history("KL2-IDF-01", 5)
+    assert k["tags"]["vibration_mm_s"]["past_alarm_whole_time"] and "the whole time" in k["summary"]
+    # Page API (by name), and longer windows are sampled more coarsely
+    r = fresh_store.get("/api/plant/cooler fan 3/history?minutes=30").json()
+    assert r["asset_id"] == "CL2-CF-03" and r["step_s"] == 7 and len(r["series"]["motor_current_a"]) == 258
+    assert len(r["tags"]["motor_current_a"]["excursions"]) == 6 and max(r["series"]["motor_current_a"]) > 540  # every surge counted and drawn
+
+    async def flow():
+        tb = tools.ToolBox()
+        res = await tb.run("get_reading_history", {"asset": "cooler fan", "minutes": 5})
+        assert res["asset_id"] == "CL2-CF-03" and len(res["coarse_series"]["motor_current_a"]) == 10
+        assert "series" not in res and res["tags"]["motor_current_a"]["trend"] == "spiking"
+        tb.note_user_turn()
+        p = await tb.run("propose_work_order", {"asset": "CL2-CF-03", "problem": "current surges", "action": "check damper actuator"})
+        assert "past its alarm 540" in tb.drafts[p["draft_id"]]["evidence"]["trend"]["summary"]
+    asyncio.run(flow())

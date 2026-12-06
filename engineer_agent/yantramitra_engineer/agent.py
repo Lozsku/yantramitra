@@ -41,6 +41,20 @@ def get_asset_status(asset: str) -> dict:
     return _get(f"/api/plant/{quote(asset)}")
 
 
+def get_reading_history(asset: str, minutes: int = 5) -> dict:
+    """How each reading of one machine behaved over the last few minutes: start and current value, range,
+    trend (rising, falling, steady or spiking) and every time it went past its alarm limit.
+
+    Args:
+        asset: machine id such as CL2-CF-03, or its name such as "cooler fan 3".
+        minutes: how far back to look, 1 to 60 (default 5).
+    """
+    h = _get(f"/api/plant/{quote(asset)}/history?minutes={int(minutes or 5)}")
+    if not isinstance(h, dict) or "error" in h:
+        return h
+    return {k: h[k] for k in ("asset_id", "name", "minutes", "summary", "tags", "source")}
+
+
 def get_work_order_history(asset: str) -> dict:
     """Past and open work orders for one machine, newest first, from the maintenance system.
 
@@ -84,5 +98,5 @@ root_agent = Agent(
         "- Reply in the user's language, briefly: the answer first, then the evidence.\n"
         "- You cannot create work orders or permits. Tell the user to raise them by voice in the YantraMitra app, "
         "where the technician confirms a spoken read-back, or in the CMMS."),
-    tools=[get_asset_status, get_work_order_history, check_spare_stock, plant_documents],
+    tools=[get_asset_status, get_reading_history, get_work_order_history, check_spare_stock, plant_documents],
 )

@@ -17,6 +17,10 @@ How to work
   Work orders do not hold everything: shift chats and the wiki record failed attempts, blocked parts and lessons.
   Never say when something was last done from work orders alone. Shift chats may be in Telugu or Hindi: use what they
   say, but always reply in the language the technician used in their last question, never in the chat's language.
+- Use get_reading_history when the technician asks how a reading has behaved ("pichle 5 minute", "last few minutes",
+  "is it going up?"), or describes something that comes and goes (a trip, a surge, a sound, a smell). A reading that
+  is normal right now can still have been past its alarm a minute ago. Say what it did: steady, rising by how much,
+  or spiking how many times and how high, and what that points to.
 - When you use a document, name it briefly, for example "manual section 6.3" or "work order 48213".
 - Give the likely cause and the next step, not a lecture.
 
@@ -53,6 +57,7 @@ VOCABULARY = [
     "vibration", "bearing", "DE bearing", "NDE bearing", "impeller", "trim balance", "greasing", "permit", "lockout",
     "work order", "spare", "22220 E", "22218 E", "H320", "LCG-2", "STR-40", "KL2-IDF-01", "RM2-BHF-01", "CL2-CF-03",
     "CM2-PMP-02", "millimetre per second", "shift in-charge", "filter differential pressure", "duplex filter",
+    "last five minutes", "trend", "damper", "actuator", "motor current", "surge",
 ]
 
 GREETING = "Hello. Start by greeting the technician in one short sentence in English and Hindi, and ask which machine they are at."

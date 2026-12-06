@@ -31,6 +31,13 @@ DECLARATIONS = [
     _decl("get_asset_status",
           "Live readings, limits, active alarms and 6 hour trend for a machine. Use when the technician mentions a machine or a symptom.",
           {"asset": {**S, "description": "Asset id like KL2-IDF-01 or the machine name in English letters, e.g. 'kiln 2 id fan'"}}, ["asset"]),
+    _decl("get_reading_history",
+          "How a machine's readings behaved over the last few minutes (default 5, up to 60): for each reading the start and "
+          "current value, typical value, range, trend (rising, falling, steady or spiking) and every time it went past its "
+          "alarm limit. Use when the technician asks how a reading has been, whether it is going up, or about something "
+          "that comes and goes (a trip, a surge, a noise), and before blaming a single reading for an intermittent problem.",
+          {"asset": {**S, "description": "Asset id or machine name in English letters"},
+           "minutes": {**I, "description": "How far back to look, 1 to 60 minutes (default 5)"}}, ["asset"]),
     _decl("search_knowledge",
           "Search manuals, SOPs, shift logs and past work orders. Always write the query in English even if the user spoke Telugu or Hindi.",
           {"query": {**S, "description": "English search query"}, "asset": {**S, "description": "optional asset id or name"}}, ["query"]),
@@ -63,6 +70,11 @@ class ToolBox:
         # Drafts carried over from an earlier session still need a fresh yes in this one.
         self.drafts = {k: dict(v, turn=0) for k, v in (drafts or {}).items()}
         self.log = []
+        self.conversation_id = ""
+        # What the agent looked at in this conversation, attached to any record it raises (see _evidence).
+        self.seen_sources = []     # documents, chats and tickets returned by search_knowledge, newest last
+        self.seen_history = {}     # asset id -> past work order ids returned by get_work_order_history
+        self.seen_trends = {}      # asset id -> summary returned by get_reading_history
 
     def note_user_turn(self):
         self.user_turns += 1
@@ -92,7 +104,36 @@ class ToolBox:
             result = {"error": str(e)}
         ms = round((time.perf_counter() - t0) * 1000)
         self.log.append({"tool": name, "args": args, "ms": ms, "ok": "error" not in result})
+        if "error" not in result:
+            self._note_evidence(name, result)
         return result | {"_ms": ms}
+
+    # ---- evidence: why a record was raised ----
+    def _note_evidence(self, name: str, result: dict):
+        if name == "search_knowledge":
+            for r in result.get("results", []):
+                key = (r.get("source"), r.get("title"))
+                self.seen_sources = [x for x in self.seen_sources if (x["source"], x["title"]) != key]
+                self.seen_sources.append({"source": r.get("source", ""), "title": r.get("title", ""), "type": r.get("type", ""),
+                                          "lang": r.get("lang", ""), "date": r.get("date", ""),
+                                          "excerpt": " ".join((r.get("text") or "").split())[:240]})
+            self.seen_sources = self.seen_sources[-12:]
+        elif name == "get_work_order_history" and result.get("asset_id"):
+            self.seen_history[result["asset_id"]] = [w["id"] for w in result.get("work_orders", [])][:6]
+        elif name == "get_reading_history" and result.get("asset_id"):
+            self.seen_trends[result["asset_id"]] = {k: result[k] for k in ("minutes", "summary", "tags") if k in result}
+
+    def _evidence(self, asset_id: str) -> dict:
+        """Snapshot of what the read-back rests on: readings now, what was looked up, and the trend if one was checked."""
+        r = plant.readings(asset_id)
+        ev = {"readings": {"at": r["timestamp"], "values": r["values"],
+                           "alarms": [f"{a['tag']} {a['level']} ({a['value']} vs {a['limit']})" for a in r["active_alarms"]]},
+              "sources": self.seen_sources[-6:], "past_work_orders": self.seen_history.get(asset_id, [])}
+        if asset_id in self.seen_trends:
+            ev["trend"] = self.seen_trends[asset_id]
+        if self.conversation_id:
+            ev["conversation_id"] = self.conversation_id
+        return ev
 
     # ---- read tools ----
     async def _get_asset_status(self, asset: str):
@@ -101,6 +142,21 @@ class ToolBox:
             return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()],
                     "hint": "Pick the closest machine from 'known' or ask the technician which machine."}
         return plant.readings(a["id"])
+
+    async def _get_reading_history(self, asset: str, minutes: int = 5):
+        a = plant.find_asset(asset)
+        if not a:
+            return {"error": f"no machine matches '{asset}'", "known": [x["name"] for x in plant.assets().values()],
+                    "hint": "Pick the closest machine from 'known' or ask the technician which machine."}
+        h = plant.history(a["id"], minutes or 5)
+        # The agent gets the summary and a coarse 10-point series per reading; the page draws the full series.
+        idx = [round(i * (len(h["t"]) - 1) / 9) for i in range(10)]
+        return {"asset_id": h["asset_id"], "name": h["name"], "minutes": h["minutes"], "summary": h["summary"],
+                "tags": {k: {kk: vv for kk, vv in v.items() if kk != "per_min"} for k, v in h["tags"].items()},
+                "coarse_series": {k: [v[i] for i in idx] for k, v in h["series"].items()},
+                "coarse_seconds_ago": [-h["t"][i] for i in idx], "source": h["source"],
+                "note": "Describe the behaviour (rising, steady, spiking and how often) and what it suggests, citing numbers. "
+                        "An intermittent problem can look normal in the current reading."}
 
     async def _search_knowledge(self, query: str, asset: str = ""):
         a = plant.find_asset(asset) if asset else None
@@ -145,7 +201,8 @@ class ToolBox:
                    "spare_part": spare_part or None, "spare_qty": int(spare_qty or 0), "language": language or None}
         spare = f", reserve {payload['spare_qty']} x {spare_part}" if spare_part and spare_qty else ""
         read_back = f"{payload['priority']} work order for {a['name']}: {action}{spare}. Shall I create it?"
-        self.drafts[draft_id] = {"kind": "work_order", "payload": payload, "turn": self.user_turns, "read_back": read_back}
+        self.drafts[draft_id] = {"kind": "work_order", "payload": payload, "turn": self.user_turns, "read_back": read_back,
+                                 "evidence": self._evidence(a["id"])}
         return {"draft_id": draft_id, "status": "DRAFT_NOT_CREATED",
                 "read_back": read_back,
                 "instruction": "Say the read_back in the technician's language and wait for their answer."}
@@ -156,7 +213,7 @@ class ToolBox:
             return {"error": f"no machine matches '{asset}'"}
         draft_id = "D-" + uuid.uuid4().hex[:6]
         self.drafts[draft_id] = {"kind": "permit", "payload": {"asset_id": a["id"], "work": work, "hazards": hazards},
-                                 "turn": self.user_turns,
+                                 "turn": self.user_turns, "evidence": self._evidence(a["id"]),
                                  "read_back": f"Permit request to the shift in-charge for {a['name']}: {work}. Send it?"}
         return {"draft_id": draft_id, "status": "DRAFT_NOT_SENT",
                 "read_back": f"Permit request to the shift in-charge for {a['name']}: {work}. Send it?",
@@ -182,7 +239,7 @@ class ToolBox:
         path = "work-orders" if d["kind"] == "work_order" else "permits"
         async with httpx.AsyncClient(timeout=15) as c:
             body = dict(d["payload"], requested_by=f"voice-agent for {self.user_name}" if self.user_name else "voice-agent",
-                        confirmation=reply or None)
+                        confirmation=reply or None, evidence=d.get("evidence"))
             r = await c.post(f"{config.CMMS_BASE_URL}/{path}", json=body, headers=headers)
             if r.status_code >= 400:
                 return {"error": f"maintenance API refused: {r.status_code} {r.text[:200]}"}
@@ -192,6 +249,10 @@ class ToolBox:
             v = await c.get(f"{config.CMMS_BASE_URL}/{path}/{created['id']}")
             verified = v.status_code == 200 and v.json().get("status") == want
         self.drafts.pop(draft_id, None)
+        ev = created.pop("evidence", None) or {}
+        created["evidence_attached"] = {"readings": len((ev.get("readings") or {}).get("values", {})),
+                                        "sources": len(ev.get("sources", [])), "past_work_orders": len(ev.get("past_work_orders", [])),
+                                        "trend": "trend" in ev}
         if not verified:
             return {"status": "UNVERIFIED", "verified": False, "record": created,
                     "say": f"{created['id']} was sent but I could not read it back. Please check the board."}

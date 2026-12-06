@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YantraMitra · Supervisor board</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
 <header>
@@ -18,16 +18,45 @@
   <span id="supMsg" class="muted"></span>
 </div>
 <main style="grid-template-columns:1fr">
-  <div class="card"><b>Permits waiting for approval</b><table><thead><tr><th>Permit</th><th>Machine</th><th>Work</th><th>Hazards</th><th>Status</th><th></th></tr></thead><tbody id="permits"></tbody></table></div>
-  <div class="card"><b>Work orders</b><table><thead><tr><th>WO</th><th>Machine</th><th>Problem</th><th>Action</th><th>Priority</th><th>Spare reserved</th><th>Lang</th><th>Status</th></tr></thead><tbody id="wos"></tbody></table></div>
+  <div class="card"><b>Permits waiting for approval</b><table><thead><tr><th>Permit</th><th>Machine</th><th>Work</th><th>Hazards</th><th>Status</th><th>Why</th><th></th></tr></thead><tbody id="permits"></tbody></table></div>
+  <div class="card"><b>Work orders</b><table><thead><tr><th>WO</th><th>Machine</th><th>Problem</th><th>Action</th><th>Priority</th><th>Spare reserved</th><th>Lang</th><th>Status</th><th>Why</th></tr></thead><tbody id="wos"></tbody></table></div>
   <div class="card"><b>Spares</b><table><thead><tr><th>Part</th><th>Description</th><th>Store</th><th>Qty</th><th>Reserved</th></tr></thead><tbody id="spares"></tbody></table></div>
 </main>
 <script>
-const e = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LABEL = { vibration_mm_s: "Vibration mm/s", de_bearing_temp_c: "DE bearing °C", nde_bearing_temp_c: "NDE bearing °C",
+  motor_current_a: "Motor current A", pressure_bar: "Pressure bar", oil_temp_c: "Oil °C", filter_dp_bar: "Filter ΔP bar" };
+const open = new Set();  // records whose evidence is unfolded (kept across the 3 s refresh)
+const at = (ts) => new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+// Why this record exists: what the agent saw and looked up, and what the technician said.
+function evidence(o, cols) {
+  const ev = o.evidence || {}, r = ev.readings;
+  const parts = [];
+  if (r) parts.push(`<div><b>Readings when it was drafted</b> <small class="muted">${e(at(r.at))}</small><div class="evchips">` +
+    Object.entries(r.values).map(([k, v]) => `<span class="chip">${e(LABEL[k] || k)} <b>${e(v)}</b></span>`).join("") +
+    (r.alarms || []).map((a) => `<span class="chip alarmchip">${e(a)}</span>`).join("") + `</div></div>`);
+  if (ev.trend) parts.push(`<div><b>Trend checked (last ${e(ev.trend.minutes)} min)</b><div>${e(ev.trend.summary)}</div></div>`);
+  if (ev.sources && ev.sources.length) parts.push(`<div><b>Sources the agent cited</b><ul class="evlist">` + ev.sources.map((x) =>
+    `<li><b>${e(x.source)}</b> ${e(x.title)} <small class="muted">${e([x.type, x.lang && x.lang !== "en" ? x.lang : "", x.date].filter(Boolean).join(" · "))}</small>` +
+    (x.excerpt ? `<br><small class="muted">${e(x.excerpt)}…</small>` : "") + `</li>`).join("") + `</ul></div>`);
+  if (ev.past_work_orders && ev.past_work_orders.length) parts.push(`<div><b>Past work orders checked</b> ${ev.past_work_orders.map(e).join(", ")}</div>`);
+  parts.push(`<div><b>Technician said</b> ${o.confirmation ? `"${e(o.confirmation)}"` : `<span class="muted">not recorded</span>`}` +
+    ` <small class="muted">· ${e(o.requested_by || "")}${o.language ? " · " + e(o.language) : ""}${o.created_at ? " · " + e(at(o.created_at)) : ""}</small></div>`);
+  return `<tr class="evrow"><td colspan="${cols}"><div class="evidence">${parts.join("")}</div></td></tr>`;
+}
+function whyBtn(o) {
+  if (!o.evidence && !o.confirmation) return `<small class="muted">${o.requested_by === "history import" ? "imported" : "–"}</small>`;
+  return `<button class="btn sm" data-ev="${e(o.id)}" aria-expanded="${open.has(o.id)}">${open.has(o.id) ? "Hide" : "Evidence"}</button>`;
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-ev]"); if (!b) return;
+  const id = b.dataset.ev; open.has(id) ? open.delete(id) : open.add(id); load();
+});
 async function load() {
   const [w, p, s] = await Promise.all(["work-orders", "permits", "spares"].map((x) => fetch("/api/cmms/" + x).then((r) => r.json())));
-  document.getElementById("wos").innerHTML = w.map((o) => `<tr><td><b>${e(o.id)}</b></td><td>${e(o.asset_id)}</td><td>${e(o.problem)}</td><td>${e(o.action)}</td><td>${e(o.priority)}</td><td>${o.reserved ? e(o.reserved.qty + " × " + o.reserved.part_no) : "–"}</td><td>${e(o.language || "")}</td><td>${e(o.status)}</td></tr>`).join("") || "<tr><td colspan=8 class=muted>No work orders yet</td></tr>";
-  document.getElementById("permits").innerHTML = p.map((o) => `<tr><td><b>${e(o.id)}</b></td><td>${e(o.asset_id)}</td><td>${e(o.work)}</td><td>${e(o.hazards)}</td><td>${e(o.status)}</td><td>${o.status === "PENDING_APPROVAL" ? `<button class="approve" onclick="approve('${o.id}')">Approve</button>` : e(o.approved_by || "")}</td></tr>`).join("") || "<tr><td colspan=6 class=muted>No permits</td></tr>";
+  document.getElementById("wos").innerHTML = w.map((o) => `<tr><td><b>${e(o.id)}</b></td><td>${e(o.asset_id)}</td><td>${e(o.problem)}</td><td>${e(o.action)}</td><td>${e(o.priority)}</td><td>${o.reserved ? e(o.reserved.qty + " × " + o.reserved.part_no) : "–"}</td><td>${e(o.language || "")}</td><td>${e(o.status)}</td><td>${whyBtn(o)}</td></tr>` + (open.has(o.id) ? evidence(o, 9) : "")).join("") || "<tr><td colspan=9 class=muted>No work orders yet</td></tr>";
+  document.getElementById("permits").innerHTML = p.map((o) => `<tr><td><b>${e(o.id)}</b></td><td>${e(o.asset_id)}</td><td>${e(o.work)}</td><td>${e(o.hazards)}</td><td>${e(o.status)}</td><td>${whyBtn(o)}</td><td>${o.status === "PENDING_APPROVAL" ? `<button class="approve" onclick="approve('${e(o.id)}')">Approve</button>` : e(o.approved_by || "")}</td></tr>` + (open.has(o.id) ? evidence(o, 7) : "")).join("") || "<tr><td colspan=7 class=muted>No permits</td></tr>";
   document.getElementById("spares").innerHTML = s.map((o) => `<tr><td>${e(o.part_no)}</td><td>${e(o.description)}</td><td>${e(o.store)}</td><td>${o.qty}</td><td>${o.reserved}</td></tr>`).join("");
 }
 let idToken = null;

@@ -66,6 +66,15 @@ def plant_asset(asset: str):
     return plant.readings(a["id"])
 
 
+@app.get("/api/plant/{asset}/history")
+def plant_asset_history(asset: str, minutes: float = 5):
+    """The last `minutes` (1 to 60) of every reading of a machine, with a summary per reading."""
+    a = plant.find_asset(asset)
+    if not a:
+        return JSONResponse({"error": f"no machine matches '{asset}'"}, status_code=404)
+    return plant.history(a["id"], minutes)
+
+
 @app.get("/api/config")
 def client_config():
     from .tools import DECLARATIONS

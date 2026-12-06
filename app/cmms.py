@@ -67,7 +67,9 @@ class WorkOrderIn(BaseModel):
     requested_by: str = "voice-agent"
     language: Optional[str] = None
     evidence: list = []
-    confirmation: Optional[str] = None  # the technician's words that approved the read-back
+    confirmation: Optional[str] = None
+    # What the agent based the record on: readings at the time, sources cited, past work orders, trend checked.
+    evidence: Optional[dict] = None  # the technician's words that approved the read-back
 
 
 class PermitIn(BaseModel):
@@ -77,6 +79,8 @@ class PermitIn(BaseModel):
     work_order_id: Optional[str] = None
     requested_by: str = "voice-agent"
     confirmation: Optional[str] = None
+    # What the agent based the record on: readings at the time, sources cited, past work orders, trend checked.
+    evidence: Optional[dict] = None
 
 
 @router.get("/work-orders")

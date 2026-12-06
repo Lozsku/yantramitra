@@ -142,3 +142,79 @@ nav{display:flex;gap:14px;align-items:center}
 .noisetip{text-align:left;background:#FFF6E6;border:1px solid #F2D29B;border-radius:10px;padding:10px;margin-top:8px;font-size:12px;display:flex;flex-direction:column;gap:6px}
 .noisetip b{color:#8a5a00;font-size:13px}.tipbtns{display:flex;gap:6px;flex-wrap:wrap}
 .mic.ending{animation:none;opacity:.75;box-shadow:0 0 0 6px #f2a93b55}
+
+/* ---- phones: Chat / Machine / Plant / Agent tabs, mic and type box fixed at the bottom ---- */
+.tabs{display:none}
+@media(max-width:760px){
+  header{padding:8px 12px}.brand small{display:none}.logo{padding:6px 7px;font-size:13px}
+  nav{gap:8px}nav a{font-size:13px}
+  .tabs{display:flex;position:sticky;top:0;z-index:15;background:#fff;border-bottom:1px solid var(--line)}
+  .tabs button{flex:1;position:relative;background:none;border:0;border-bottom:3px solid transparent;padding:10px 4px;font:inherit;font-size:14px;font-weight:600;color:var(--grey);cursor:pointer}
+  .tabs button.on{color:var(--blue);border-bottom-color:var(--blue)}
+  .tabs button i{display:none;position:absolute;top:8px;right:calc(50% - 34px);width:8px;height:8px;border-radius:50%;background:var(--purple)}
+  .tabs button.new i{display:block}
+  .tabcount{margin-left:4px;background:var(--coral);color:#fff;border-radius:9px;font-size:10px;padding:0 5px;vertical-align:1px}
+  .tabcount:empty{display:none}
+  main{display:block;padding:8px 8px 190px}
+  .left,.right{display:contents}
+  [data-pane]{display:none}
+  body[data-tab="chat"] [data-pane="chat"],body[data-tab="machine"] [data-pane="machine"],
+  body[data-tab="plant"] [data-pane="plant"],body[data-tab="agent"] [data-pane="agent"]{display:block}
+  .card{margin-bottom:10px;padding:12px}
+  .mid{min-height:0}
+  .convo{height:calc(100dvh - 330px);min-height:220px}
+  .convhead .convtitle small,#modelName{display:none}
+  .msg{max-width:92%}
+  .toollog{max-height:none}
+  footer{display:none}
+  /* bottom bar */
+  .talk[data-pane]{display:grid;position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;border-radius:16px 16px 0 0;
+    box-shadow:0 -6px 20px #141b3418;padding:10px 12px calc(10px + env(safe-area-inset-bottom));text-align:left;
+    grid-template-columns:64px 1fr auto;grid-template-areas:"tip tip tip" "mic state state" "mic form form" "noise noise mode";gap:6px 10px;align-items:center}
+  .talk .mic{grid-area:mic;width:64px;height:64px;margin:0}.talk .mic svg{width:28px;height:28px}
+  .talk .state{grid-area:state;margin:0;font-size:13px;line-height:1.3}
+  .talk #typeForm{grid-area:form;margin:0}.talk #typeForm input{min-width:0;font-size:16px}
+  .talk .noise{grid-area:noise;justify-content:flex-start;margin:0;font-size:11px}
+  .talk .noisetip{grid-area:tip;margin:0}
+  .talk .modeswitch{grid-area:mode;margin:0;padding:4px 8px;gap:6px}
+  .talk .modetext small{display:none}.talk .modetext b{font-size:12px;white-space:nowrap}
+  .talk .switch{width:36px;height:20px}.talk .slider::after{width:14px;height:14px}.talk .switch input:checked+.slider::after{transform:translateX(16px)}
+  .talk #level,.talk .lat{display:none}
+  .machine{padding:10px}
+  .btn{padding:8px 12px}.btn.sm{padding:7px 10px}
+}
+
+/* ---- supervisor board: evidence behind each record ---- */
+.evrow td{background:#F7F9FD;padding:0}
+.evidence{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 20px;padding:12px 14px;font-size:13px;border-left:3px solid var(--blue)}
+.evidence b{display:inline-block;margin-bottom:3px}
+.evchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}.evchips .chip b{margin:0}
+.chip.alarmchip{background:#FDECE8;border-color:#f5c6bb;color:var(--coral)}
+.evlist{margin:2px 0 0;padding-left:16px}.evlist li{margin-bottom:5px}
+
+/* ---- reading history on the machine card ---- */
+.trendbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}
+.trendhead{font-size:12px;color:var(--grey);font-weight:700;text-transform:uppercase;letter-spacing:.03em;display:flex;gap:6px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:#fff;font:inherit;font-size:12px;font-weight:600;color:var(--grey);padding:5px 9px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--navy);color:#fff}
+.metric .mrow{display:flex;align-items:baseline;gap:6px}
+.delta{font-size:12px;font-weight:600;color:var(--grey)}.delta.worse{color:var(--coral)}.delta.better{color:var(--green)}
+.metric b{color:var(--navy)}.metric.alarm b{color:var(--coral)}
+.tword{display:inline-block;font-size:11px;font-weight:600;color:var(--grey);margin-top:2px}
+.tword.spiking,.tword.rising{color:#8a5a00}
+.sparkwrap{position:relative;margin-top:4px}
+.spark{display:block;width:100%;height:46px;overflow:visible;touch-action:pan-y}
+.spark .line{fill:none;stroke:var(--blue);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.spark .wash{fill:var(--blue);opacity:.1}
+.spark .lim{stroke:var(--coral);stroke-width:1;vector-effect:non-scaling-stroke}
+.spark .ring,.spark .dot{stroke-linecap:round;vector-effect:non-scaling-stroke}
+.spark .ring{stroke:#fff;stroke-width:12}.spark .dot{stroke-width:8}
+.spark .dot.end{stroke:var(--blue)}.spark .dot.peak{stroke:var(--coral)}
+.spark .cross{stroke:var(--grey);stroke-width:1;vector-effect:non-scaling-stroke}
+.spark .cross.hidden{display:inline!important;opacity:0}
+.limlabel{position:absolute;left:0;transform:translateY(8%);font-size:9px;color:var(--grey);background:#ffffffcc;padding:0 2px;border-radius:3px;pointer-events:none}
+.sparktip{position:fixed;z-index:50;background:var(--navy);color:#fff;border-radius:8px;padding:5px 8px;font-size:12px;line-height:1.3;pointer-events:none;box-shadow:0 4px 12px #0003}
+.sparktip small{color:#C9D2E6}
+#trendNote{display:block;margin-top:4px}

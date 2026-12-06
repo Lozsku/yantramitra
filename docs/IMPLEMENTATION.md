@@ -105,6 +105,7 @@ All tools are declared in `app/tools.py: DECLARATIONS` and executed by `ToolBox.
 | Tool | Reads or writes | What it does |
 |---|---|---|
 | `get_asset_status` | read | Live readings, limits and active alarms for a machine named in speech. |
+| `get_reading_history` | read | How each reading behaved over the last 1 to 60 minutes: start and current value, typical value, range, trend (rising, falling, steady, spiking) and every time it went past its alarm. See [Readings over time](#readings-over-time). |
 | `search_knowledge` | read | Up to 4 passages from manuals, SOPs, the reliability wiki, shift chats and past work orders (Vertex AI Search), with IDs for citation. Returns nothing when nothing is relevant. |
 | `get_work_order_history` | read | Work orders for the machine from the maintenance API, newest first, including ones raised minutes ago. |
 | `check_spare_stock` | read | Stock and location of a part from the maintenance API. |
@@ -114,6 +115,15 @@ All tools are declared in `app/tools.py: DECLARATIONS` and executed by `ToolBox.
 | `cancel_action` | none | Drops a draft. |
 
 Every result goes back to Gemini as structured JSON, and a copy goes to the browser for the agent actions panel, with the time each tool took.
+
+### Readings over time
+
+A single reading cannot tell a technician whether something is rising, steady or spiking now and then, and that is usually what decides the call. Cooler fan 3 shows why: its damper actuator still hunts after the calibration recorded in the Hindi electrical chat on 2 December, so motor current surges past its 540 A alarm for about 10 seconds every 2.5 minutes. Most of the time the current reads a normal 505 A.
+
+* **Simulation.** Every reading in `app/plant.py` is a function of time (`values_at`), so the simulated historian can answer for any moment, like a real one (PI, OPC UA history, a BigQuery table).
+* **Summary.** `plant.history()` works on 1-second samples (2 s beyond 30 min), so a surge of a few seconds is not missed between samples. For each reading it gives start, current, typical (median), range, change and each excursion past the alarm (when, how long, how high), with a total count. The trend word compares the medians of the first and last third of the window against the reading's normal swing, so a spike does not read as "rising". A reading that comes and goes past its alarm, or has peaks well clear of its normal swing, is **spiking**. A one-sentence summary per machine is written for the agent and the evidence.
+* **Agent.** `get_reading_history(asset, minutes)` returns the summary, the per-reading figures and a coarse 10-point series, not the full series. The prompt tells it to use the tool for "pichle 5 minute", "is it going up" and anything that comes and goes, and to describe the behaviour with numbers. The typed agent (`/api/chat`) and the ADK engineer agent have it too.
+* **Page.** The machine card has a 5 / 15 / 30 minute window. Each reading tile shows its value, its change over the window (coloured only when the reading is really rising or falling, by whether that direction is bad), the trend word with the number of excursions, and a line chart. The chart is a 2 px line with a light wash, the alarm limit as a labelled red hairline when it is near the data, a red dot on each peak past the alarm and a blue dot on the current value. It is at least 8% of the value tall, so the flicker of a steady reading does not look like a swing. Hover or drag for the value and how long ago. The series is thinned to about 300 points for drawing, keeping in each bucket the sample furthest from typical, so peaks survive. When the agent calls the tool, the card switches to that machine and window and says *Agent looked at this*.
 
 ## 6. Confirm, Execute, Verify
 
@@ -134,6 +144,7 @@ How it works in `app/tools.py`:
 4. **Verify.** The tool reads the record back with a GET (`OPEN` for a work order, `PENDING_APPROVAL` for a permit) before returning `verified: true`. Only then does the agent say it is done, and the card turns blue with the record number. If the read-back fails, the agent says the record could not be confirmed.
 5. **Permits need a person.** A permit is created as `PENDING_APPROVAL`. Only a shift in-charge can approve it on the board: a Google account listed in `SUPERVISOR_EMAILS`, or someone with the supervisor PIN. The agent's API key is not accepted for approval, so the agent cannot approve its own request.
 6. **Refuse, don't promise.** If a part is out of stock, the API returns 409 and the agent says so instead of creating a work order that cannot be done.
+7. **Evidence travels with the record.** While the conversation runs, the toolbox notes what the agent looked at: documents and chats returned by search, past work orders checked, and any trend it read. When a draft is made, it takes a snapshot for that machine: the readings and alarms at that moment, the last 6 sources, the past work orders, the trend summary and the conversation id. The snapshot is sent with the record (`evidence`), and the supervisor board shows it under **Evidence** next to the technician's exact words. The agent itself only gets a count back (`evidence_attached`), to keep its context small. A supervisor can see *why* a work order exists before acting on it, which is what a plant audit asks for.
 
 | Read-back, waiting for yes | After "Haan, kar do": created and verified |
 |---|---|
@@ -281,7 +292,8 @@ Sign-in is optional, so judges and visitors can still try the demo without an ac
 * **Mic turns itself off after 10 s with no speech.** Long enough to look at a gauge or think, short enough not to leave a microphone open on the floor. The clock is held while the agent speaks, while a tool runs and while an answer is on its way, and the last 3 seconds are counted down on screen ("say something to keep it on"). Speech is the level rising well above the learned noise floor, or a transcript arriving from Gemini, so steady machine noise does not keep the mic on.
 * **Background noise meter and noisy-area mode.** While the agent is quiet, the page takes the quiet part of the last 3 seconds of microphone level (20th percentile) as the background noise and shows it as quiet, moderate or loud with its level in dB. If it stays loud (−38 dB or more) for 5 seconds, a card suggests **noisy-area mode** (push-to-talk) and turns it on in one tap; "Not now" hides it for 10 minutes. The mode itself is a switch with a one-line explanation instead of a checkbox.
 * **Typing** works in the same session, with or without the mic.
-* **Panels:** live readings for the machine being discussed; the conversation with its trail of machines and History; the plant (every machine, its status and the agent's focus); the agent's tools, lit while running; sources used; an agent actions log with tool timings; the confirm card; and latency and token counters.
+* **Phones** (narrower than 760 px): the page becomes four tabs (Chat, Machine, Plant, Agent) with the mic, the type box and the noisy-area switch fixed at the bottom. The Plant tab shows how many machines are in alarm; a dot marks a tab whose content changed while you were elsewhere (the agent moved to another machine, a tool ran). Speech brings the Chat tab back; tapping a machine opens the Machine tab.
+* **Panels:** live readings for the machine being discussed, with each reading's last 5, 15 or 30 minutes; the conversation with its trail of machines and History; the plant (every machine, its status and the agent's focus); the agent's tools, lit while running; sources used; an agent actions log with tool timings; the confirm card; and latency and token counters.
 
 <p align="center"><img src="images/03_permit_requested.jpg" alt="Permit requested" width="760"></p>
 
@@ -325,6 +337,8 @@ Details are in [COSTS.md](COSTS.md).
 * History comes from the maintenance API: a work order created a moment ago is first in the machine's history.
 * Permits need a shift in-charge: no credentials, the agent's API key, a wrong PIN and a forged Google token are all refused; the PIN approves once.
 * Out-of-stock spares are refused.
+* A record carries its evidence: readings and alarms when drafted, the sources found, past work orders, the conversation id and the words of the yes; the agent only gets the counts.
+* Reading history: Cooler fan 3 looks normal at one moment but its last 5 minutes show current spiking past 540 A twice; the kiln fan is past its vibration alarm the whole window; a 30-minute window counts every surge and keeps the peaks in the drawn series; a draft made after a history call carries the trend.
 * A hedged model call returns the fast duplicate when the first request hangs.
 * The whole WebSocket voice loop against a scripted fake Gemini Live session (greeting, speech, tool call, spoken answer, interruption).
 * A dropped Gemini connection resumes with the earlier conversation.

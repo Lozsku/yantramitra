@@ -33,7 +33,7 @@
       "motor_kw": 315,
       "criticality": "B",
       "manual": "MAN-IDF-01",
-      "limits": {"vibration_mm_s": {"alarm": 4.5, "trip": 7.1}, "de_bearing_temp_c": {"alarm": 80, "trip": 90}, "nde_bearing_temp_c": {"alarm": 80, "trip": 90}}
+      "limits": {"vibration_mm_s": {"alarm": 4.5, "trip": 7.1}, "de_bearing_temp_c": {"alarm": 80, "trip": 90}, "nde_bearing_temp_c": {"alarm": 80, "trip": 90}, "motor_current_a": {"alarm": 540, "trip": 560}}
     },
     {
       "id": "CM2-PMP-02",
