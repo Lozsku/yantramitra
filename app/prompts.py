@@ -52,7 +52,7 @@ VOCABULARY = [
     "ID fan", "induced draft fan", "kiln", "raw mill", "bag house", "cooler fan", "coal mill", "lube oil pump",
     "vibration", "bearing", "DE bearing", "NDE bearing", "impeller", "trim balance", "greasing", "permit", "lockout",
     "work order", "spare", "22220 E", "22218 E", "H320", "LCG-2", "STR-40", "KL2-IDF-01", "RM2-BHF-01", "CL2-CF-03",
-    "CM2-PMP-02", "millimetre per second", "shift in-charge",
+    "CM2-PMP-02", "millimetre per second", "shift in-charge", "filter differential pressure", "duplex filter",
 ]
 
 GREETING = "Hello. Start by greeting the technician in one short sentence in English and Hindi, and ask which machine they are at."

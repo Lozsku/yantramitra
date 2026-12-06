@@ -47,6 +47,9 @@ def test_asset_lookup_and_readings():
     r = plant.readings("KL2-IDF-01")
     assert r["values"]["vibration_mm_s"] > 4.5
     assert any(al["tag"] == "vibration_mm_s" for al in r["active_alarms"])
+    pump = plant.readings("CM2-PMP-02")
+    assert set(pump["values"]) == {"pressure_bar", "oil_temp_c", "filter_dp_bar"}
+    assert 0.3 < pump["values"]["filter_dp_bar"] < 0.8 and not pump["active_alarms"]
 
 
 def test_knowledge_finds_troubleshooting_and_history():

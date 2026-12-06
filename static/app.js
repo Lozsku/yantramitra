@@ -10,7 +10,7 @@
 
   // ---------- the plant: every machine, which one the agent is on, which one you are looking at ----------
   const LABELS = { vibration_mm_s: "Vibration mm/s", de_bearing_temp_c: "DE bearing °C", nde_bearing_temp_c: "NDE bearing °C",
-    motor_current_a: "Motor current A", pressure_bar: "Pressure bar", oil_temp_c: "Oil °C" };
+    motor_current_a: "Motor current A", pressure_bar: "Pressure bar", oil_temp_c: "Oil °C", filter_dp_bar: "Filter ΔP bar" };
   let plant = {};            // asset id -> latest readings
   let focusAsset = null;     // the machine the agent is working on (from its tool calls)
   let viewAsset = null;      // a machine the technician tapped to look at; null = follow the agent

@@ -67,7 +67,8 @@ def readings(asset_id: str) -> dict:
                   "nde_bearing_temp_c": round(58 + _wobble(3, 0.4), 1), "motor_current_a": round(212 + _wobble(4, 3), 1)}
         trend_6h = {"vibration_mm_s": [3.9, 4.6, 5.3, 5.9, 6.4, round(vib, 2)], "de_bearing_temp_c": [64, 67, 70, 73, 76, round(de, 1)]}
     elif "pressure_bar" in a["limits"]:
-        values = {"pressure_bar": round(2.2 + _wobble(5, 0.05), 2), "oil_temp_c": round(48 + _wobble(6, 0.5), 1)}
+        values = {"pressure_bar": round(2.2 + _wobble(5, 0.05), 2), "oil_temp_c": round(48 + _wobble(6, 0.5), 1),
+                  "filter_dp_bar": round(0.45 + _wobble(10, 0.03), 2)}  # pressure drop across the duplex filter
         trend_6h = {}
     else:
         values = {"vibration_mm_s": round(2.1 + _wobble(7, 0.2), 2), "de_bearing_temp_c": round(61 + _wobble(8, 0.5), 1),

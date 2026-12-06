@@ -44,7 +44,7 @@
       "motor_kw": 7.5,
       "criticality": "B",
       "manual": "MAN-LOP-02",
-      "limits": {"pressure_bar": {"alarm_low": 1.5, "trip_low": 1.0}, "oil_temp_c": {"alarm": 60, "trip": 70}}
+      "limits": {"pressure_bar": {"alarm_low": 1.5, "trip_low": 1.0}, "oil_temp_c": {"alarm": 60, "trip": 70}, "filter_dp_bar": {"alarm": 0.8}}
     }
   ]
 }

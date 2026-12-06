@@ -14,6 +14,7 @@ The coal mill gearbox is lubricated by two gear pumps (duty and standby), 7.5 kW
 |---|---|---|---|
 | Discharge pressure | 2.0 to 2.5 bar | below 1.5 bar | below 1.0 bar |
 | Oil temperature | 40 to 55 C | above 60 C | above 70 C |
+| Filter differential pressure (duplex filter) | 0.3 to 0.6 bar | above 0.8 bar | |
 | Relief valve setting | 2.5 bar | | |
 
 ## 4.2 Low lube oil pressure
@@ -23,6 +24,10 @@ Check the suction strainer for choking, the oil level in the tank, and the relie
 ## 4.3 High oil temperature
 
 Check cooling water flow and inlet temperature first. A fouled oil cooler shows as a small difference between cooler oil inlet and outlet temperatures (less than 5 C). Clean the cooler tubes at the next stop; until then reduce mill load if oil passes 60 C.
+
+## 4.4 High filter differential pressure
+
+The pressure drop across the duplex filter rises as the element loads with dirt, and gives warning days before the discharge pressure falls. Above 0.8 bar, change over to the clean side of the duplex filter (this can be done with the pump running) and replace the dirty element. If it rises again within a week, check the oil for water or wear metal, and check the suction strainer (STR-40).
 
 ## 5.1 Strainer element change
 
