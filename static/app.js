@@ -211,69 +211,77 @@
   // ---------- past conversations: shown on load, listed in History, can be continued or deleted ----------
   const api = (path, extra = {}) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ device: deviceId, id_token: idToken || "", ...extra }) }).then((r) => r.ok ? r.json() : Promise.reject(r));
-  let historyItems = [], activeConv = null, previewing = null;
+  let historyItems = [], activeConv = null, confirmingDelete = null;
   function setHistoryCount(n) { const c = $("historyCount"); c.textContent = n; c.classList.toggle("hidden", !n); }
+  async function refreshHistory() {
+    try { const h = await api("/api/conversations"); historyItems = h.items; activeConv = h.active; setHistoryCount(h.items.length); return h; }
+    catch (e) { return null; }
+  }
   async function loadConversations() {
-    try {
-      const h = await api("/api/conversations");
-      historyItems = h.items; activeConv = h.active; setHistoryCount(h.items.length);
-      $("historyNote").textContent = `Kept for ${h.keep_days} days${idToken ? " on your Google account" : " on this browser (sign in to see them on any device)"}.`;
-      if (h.current) showConversation(h.current, `Continuing your conversation from ${ago(h.current.updated)}`);
-      else showConversation(null);
-      return h;
-    } catch (e) { return null; }
+    const h = await refreshHistory(); if (!h) return null;
+    $("historyNote").textContent = `Tap a conversation to open it; talking or typing then continues it. Kept for ${h.keep_days} days` +
+      (idToken ? " on your Google account." : " on this browser (sign in to see them on any device).");
+    if (h.current) showConversation(h.current, `Continuing your conversation from ${ago(h.current.updated)}`);
+    else showConversation(null);
+    return h;
   }
+  const TRASH = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm4 2v8h2v-8h-2Zm4 0v8h2v-8h-2Z"/></svg>`;
   function renderHistoryList() {
-    $("historyView").classList.add("hidden"); $("historyList").classList.remove("hidden"); $("historyHead").textContent = "Past conversations";
-    $("historyList").innerHTML = historyItems.length ? historyItems.map((it) => `
-      <button type="button" class="hitem ${it.id === shownConv ? "current" : ""}" data-id="${esc(it.id)}">
-        <span class="row"><b>${esc(it.title || "Conversation")}</b><small class="muted">${esc(ago(it.updated))}</small></span>
-        ${it.last ? `<small class="muted hlast">${esc(it.last)}</small>` : ""}
-        <span class="hmeta">${(it.assets || []).map((id) => `<span class="chip"><span class="dot ${level(plant[id])}"></span>${esc((plant[id] || {}).name || id)}</span>`).join("")}
-          ${(it.records || []).map((r) => `<span class="chip rec">${esc(r)}</span>`).join("")}
-          <small class="muted">${it.turns} question${it.turns === 1 ? "" : "s"}${it.id === shownConv ? " · on screen now" : ""}</small></span>
-      </button>`).join("") : `<p class="muted">No past conversations yet. They appear here once you have asked something.</p>`;
+    $("historyList").innerHTML = historyItems.length ? historyItems.map((it) => {
+      const current = it.id === shownConv, asking = it.id === confirmingDelete;
+      return `<div class="hitem ${current ? "current" : ""}" role="listitem" data-id="${esc(it.id)}">
+        <button type="button" class="hopen" data-act="open" aria-label="Open: ${esc(it.title || "Conversation")}">
+          <span class="row"><b>${esc(it.title || "Conversation")}</b>${current ? `<span class="tag focus">Current</span>` : `<small class="muted">${esc(ago(it.updated))}</small>`}</span>
+          ${it.last ? `<small class="muted hlast">${esc(it.last)}</small>` : ""}
+          <span class="hmeta">${(it.assets || []).map((id) => `<span class="chip"><span class="dot ${level(plant[id])}"></span>${esc((plant[id] || {}).name || id)}</span>`).join("")}
+            ${(it.records || []).map((r) => `<span class="chip rec">${esc(r)}</span>`).join("")}
+            <small class="muted">${it.turns} question${it.turns === 1 ? "" : "s"} · started ${esc(when(it.started))}</small></span>
+        </button>
+        <div class="hactions">${asking
+          ? `<span class="confirmdel">Delete this conversation? This can't be undone.</span>
+             <button type="button" class="btn danger sm" data-act="delete-yes">Delete</button><button type="button" class="btn sm" data-act="delete-no">Cancel</button>`
+          : `<button type="button" class="btn sm ghost-danger" data-act="delete" aria-label="Delete this conversation">${TRASH} Delete</button>`}</div>
+      </div>`; }).join("") : `<p class="muted">No conversations yet. They appear here once you have asked something.</p>`;
   }
+  function closeHistory() { $("historyPanel").classList.add("hidden"); confirmingDelete = null; }
   $("historyBtn").onclick = async () => {
-    $("historyPanel").classList.remove("hidden");
+    if (!$("historyPanel").classList.contains("hidden")) { closeHistory(); return; }
+    confirmingDelete = null; $("historyPanel").classList.remove("hidden");
     $("historyList").innerHTML = `<p class="muted">Loading…</p>`;
-    try { const h = await api("/api/conversations"); historyItems = h.items; activeConv = h.active; setHistoryCount(h.items.length); } catch (e) {}
-    renderHistoryList();
+    await refreshHistory(); renderHistoryList();
   };
-  $("historyClose").onclick = () => $("historyPanel").classList.add("hidden");
-  $("historyBack").onclick = renderHistoryList;
-  $("historyList").onclick = async (e) => {
-    const b = e.target.closest(".hitem"); if (!b) return;
-    try { previewing = await api("/api/conversations/get", { id: b.dataset.id }); } catch (er) { return; }
-    $("historyList").classList.add("hidden"); $("historyView").classList.remove("hidden");
-    $("historyHead").textContent = previewing.title || "Conversation";
-    $("historyMeta").innerHTML = `Started ${esc(when(previewing.started))} · last used ${esc(ago(previewing.updated))}` +
-      (previewing.records.length ? ` · raised ${previewing.records.map((r) => esc(r.id)).join(", ")}` : "");
-    const box = $("historyConvo"); box.innerHTML = ""; drawLines(box, previewing.lines); box.scrollTop = 0;
-    $("historyResume").textContent = previewing.id === shownConv ? "Back to it" : "Continue this conversation";
-  };
-  $("historyResume").onclick = async () => {
-    if (!previewing) return;
-    $("historyPanel").classList.add("hidden");
-    if (previewing.id === shownConv) return;
+  $("historyClose").onclick = closeHistory;
+  async function openConversation(id) {
+    closeHistory();
+    if (id === shownConv) return;
     endSession(); stopMic(); updateState();
-    try { const c = await api("/api/conversations/resume", { id: previewing.id }); activeConv = c.id; showConversation(c, `Continuing "${c.title || "conversation"}" from ${when(c.started)}`); }
+    try { const c = await api("/api/conversations/resume", { id }); activeConv = c.id; showConversation(c, `Opened your conversation from ${when(c.started)}`); }
     catch (er) { sys("⚠ Could not open that conversation."); }
+    refreshHistory();
+  }
+  $("historyList").onclick = async (e) => {
+    const item = e.target.closest(".hitem"), btn = e.target.closest("[data-act]");
+    if (!item || !btn) return;
+    const id = item.dataset.id, act = btn.dataset.act;
+    if (act === "open") return openConversation(id);
+    if (act === "delete") { confirmingDelete = id; renderHistoryList(); return; }
+    if (act === "delete-no") { confirmingDelete = null; renderHistoryList(); return; }
+    if (act === "delete-yes") {
+      try { await api("/api/conversations/delete", { id }); } catch (er) { return; }
+      confirmingDelete = null;
+      historyItems = historyItems.filter((it) => it.id !== id); setHistoryCount(historyItems.length);
+      if (id === shownConv) { endSession(); stopMic(); updateState(); showConversation(null); sys("Conversation deleted. Ask anything to start a new one."); }
+      renderHistoryList();
+    }
   };
-  $("historyDelete").onclick = async () => {
-    if (!previewing) return;
-    const id = previewing.id;
-    try { await api("/api/conversations/delete", { id }); } catch (er) { return; }
-    historyItems = historyItems.filter((it) => it.id !== id); setHistoryCount(historyItems.length); previewing = null;
-    if (id === shownConv) { endSession(); stopMic(); updateState(); showConversation(null); sys("Conversation deleted."); }
-    renderHistoryList();
-  };
-  $("newChat").onclick = async (e) => {
-    e.preventDefault(); endSession(); stopMic(); updateState();
+  async function newConversation() {
+    closeHistory(); endSession(); stopMic(); updateState();
     await api("/api/memory/forget").catch(() => {});
-    showConversation(null); sys("New conversation. The previous one is saved in History.");
-    api("/api/conversations").then((h) => { historyItems = h.items; setHistoryCount(h.items.length); }).catch(() => {});
-  };
+    showConversation(null); sys("New conversation. The previous one is in History.");
+    refreshHistory();
+  }
+  $("newChat").onclick = newConversation;
+  $("historyNew").onclick = newConversation;
   fetch("/api/config").then((r) => r.json()).then((c) => { if (c.tools) renderToolChips(c.tools); }).catch(() => {});
   loadConversations();
 
@@ -308,9 +316,9 @@
   function onLevel(rms) {
     levelVal = rms;
     const now = performance.now();
-    if (!isPlaying()) { floor = 0.95 * floor + 0.05 * Math.min(rms, 0.2); loudSince = 0; }
+    if (!isPlaying()) { floor = 0.95 * floor + 0.05 * Math.min(rms, 0.2); loudSince = 0; noiseSample(rms, now); }
     const thr = Math.max(0.045, floor * 3);
-    if (rms > thr) { lastVoiceAt = now; awaitingFirstAudio = true; quietSince = 0; if (!loudSince) loudSince = now; }
+    if (rms > thr) { lastVoiceAt = now; lastActivity = now; awaitingFirstAudio = true; quietSince = 0; if (!loudSince) loudSince = now; }
     else if (!quietSince) quietSince = now;
     if (quietSince && now - quietSince > 150) loudSince = 0;
     if (pttMode) return;  // in push-to-talk the press itself interrupts
@@ -328,10 +336,48 @@
   if(this.buf.length>=640){const out=new Int16Array(this.buf.splice(0,this.buf.length));this.port.postMessage({pcm:out.buffer,rms},[out.buffer])}else{this.port.postMessage({rms})}
   return true}}registerProcessor('cap',Cap);`;
 
+  // ---------- background noise: measured while the agent is quiet, shown as a meter ----------
+  // The noise level is the quiet part of the last 3 seconds (20th percentile of the frame levels), so
+  // speech does not count as noise. When it stays loud for 5 seconds outside noisy-area mode, the page
+  // suggests that mode: plant noise then cannot start or cut off a turn. "Not now" mutes it for 10 minutes.
+  const NOISE_LOUD_DB = -38, NOISE_MOD_DB = -45, NOISE_TIP_AFTER_MS = 5000, NOISE_SNOOZE_MS = 10 * 60 * 1000;
+  let noiseFrames = [], noiseDb = null, noiseLoudSince = 0, noiseCheckedAt = 0, noiseSnoozedUntil = 0;
+  try { noiseSnoozedUntil = +sessionStorage.getItem("ym_noise_snooze") || 0; } catch (e) {}
+  function noiseSample(rms, now) {
+    noiseFrames.push(rms);
+    if (noiseFrames.length > 375) noiseFrames.splice(0, noiseFrames.length - 375);  // ~3 s of 8 ms frames
+    if (now - noiseCheckedAt < 500 || noiseFrames.length < 120) return;
+    noiseCheckedAt = now;
+    const sorted = noiseFrames.slice().sort((a, b) => a - b), q = sorted[Math.floor(sorted.length * 0.2)];
+    noiseDb = Math.round(20 * Math.log10(Math.max(q, 1e-5)));
+    noiseLoudSince = noiseDb >= NOISE_LOUD_DB ? (noiseLoudSince || now) : 0;
+    showNoise();
+    if (!pttMode && noiseLoudSince && now - noiseLoudSince > NOISE_TIP_AFTER_MS && Date.now() > noiseSnoozedUntil) $("noiseTip").classList.remove("hidden");
+  }
+  function showNoise() {
+    const el = $("noise");
+    if (noiseDb == null) { el.className = "noise"; $("noiseText").textContent = "Background noise: measured when the mic is on"; return; }
+    const lv = noiseDb >= NOISE_LOUD_DB ? "loud" : noiseDb >= NOISE_MOD_DB ? "moderate" : "quiet";
+    el.className = "noise " + lv;
+    $("noiseText").textContent = `Background noise: ${lv} (${noiseDb} dB)` + (!micStream ? " · last measured" : lv === "loud" && pttMode ? " · noisy-area mode is on" : "");
+  }
+  function resetNoise() { noiseFrames = []; noiseLoudSince = 0; showNoise(); }
+  $("noiseTipOn").onclick = () => { $("noiseTip").classList.add("hidden"); setPtt(true); sys("Noisy-area mode on: hold the mic button while you speak."); };
+  $("noiseTipLater").onclick = () => {
+    $("noiseTip").classList.add("hidden"); noiseSnoozedUntil = Date.now() + NOISE_SNOOZE_MS; noiseLoudSince = 0;
+    try { sessionStorage.setItem("ym_noise_snooze", String(noiseSnoozedUntil)); } catch (e) {}
+  };
+
   let capCtx = null, sending = false, pttMode = false, pttHeld = false, sessionMode = null;
   try { pttMode = localStorage.getItem("ym_ptt") === "1"; } catch (e) {}
   $("pttMode").checked = pttMode;
-  $("pttMode").onchange = () => { pttMode = $("pttMode").checked; try { localStorage.setItem("ym_ptt", pttMode ? "1" : "0"); } catch (e) {} endSession(); stopMic(); updateState(); };
+  function setPtt(on) {
+    pttMode = on; $("pttMode").checked = on;
+    try { localStorage.setItem("ym_ptt", on ? "1" : "0"); } catch (e) {}
+    if (on) $("noiseTip").classList.add("hidden");
+    endSession(); stopMic(); updateState(); showNoise();
+  }
+  $("pttMode").onchange = () => setPtt($("pttMode").checked);
 
   // The microphone is held only while the technician is talking. Muting releases it (the browser's
   // recording indicator goes off); the conversation itself stays open. micGen makes a stopMic() that
@@ -371,6 +417,7 @@
     sending = false; pttHeld = false; talkBtn.classList.remove("holding");
     micStream && micStream.getTracks().forEach((t) => t.stop()); micStream = null;
     try { capCtx && capCtx.close(); } catch (e) {} capCtx = null; workletNode = null; levelVal = 0;
+    resetNoise(); talkBtn.classList.remove("ending");
   }
 
   // ---------- session: stays open when the mic is muted ----------
@@ -407,6 +454,7 @@
   }
 
   function onMessage(e) {
+    lastActivity = lastServerAt = performance.now();
     if (typeof e.data !== "string") {
       if (dropAudio) return;
       if (awaitingFirstAudio && lastVoiceAt && !agentTurnOpen) {
@@ -429,7 +477,7 @@
         break;
       case "focus": setFocus(ev.asset.id, { divider: true, from: ev.previous, via: ev.via }); break;
       case "input_transcript":
-        dropAudio = false;
+        dropAudio = false; agentPending = true; closeHistory();
         if (!userBubble) { userBubble = bubble("user", ""); agentBubble = null; }
         if (!$("convTitle").textContent) $("convTitle").textContent = "· " + ev.text.slice(0, 70);
         userBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
@@ -437,8 +485,8 @@
         if (dropAudio) break;
         if (!agentBubble) agentBubble = bubble("agent", "");
         agentBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
-      case "interrupted": if (isPlaying()) bargeIn("server"); else { stopPlayback(); agentBubble = null; agentTurnOpen = false; } dropAudio = false; break;
-      case "turn_complete": idleTools(); agentTurnOpen = false; agentBubble = null; userBubble = null; dropAudio = false;
+      case "interrupted": agentPending = false; if (isPlaying()) bargeIn("server"); else { stopPlayback(); agentBubble = null; agentTurnOpen = false; } dropAudio = false; break;
+      case "turn_complete": agentPending = false; idleTools(); agentTurnOpen = false; agentBubble = null; userBubble = null; dropAudio = false;
         if (pendingText) { const f = pendingText; pendingText = null; f(); }
         break;
       case "latency": $("latServer").textContent = ev.ms + " ms"; break;
@@ -447,7 +495,7 @@
       case "error": sys("⚠ " + ev.message); break;
       case "reconnecting": idleTools(); stopPlayback(); agentBubble = null; userBubble = null; sys("↻ " + ev.message); break;
       case "resumed": sys("Reconnected. Conversation and pending drafts kept."); break;
-      case "closed": idleTools(); break;
+      case "closed": agentPending = false; idleTools(); break;
     }
   }
 
@@ -464,13 +512,14 @@
     if (pttMode) return;
     const my = ++tapSeq;
     if (micWanted) { muteMic(); return; }
+    closeHistory();
     micWanted = true; updateState("Starting the microphone…");
     try {
       await startMic(); await ensureSession();
       if (my !== tapSeq) return;  // a later tap took over
       if (!micWanted) { stopMic(); updateState(); return; }
       if (!ws) { stopMic(); updateState("Could not connect. Please try again."); return; }
-      sending = true; updateState();
+      sending = true; lastActivity = performance.now(); updateState();
     } catch (err) {
       if (my !== tapSeq) return;
       if (!micWanted) { updateState(); return; }
@@ -486,6 +535,7 @@
   }
   const pttDown = async (e) => {
     if (!pttMode) return; e.preventDefault();
+    closeHistory();
     pttPressed = true; clearTimeout(pttReleaseTimer);
     try { await startMic(); await ensureSession(); }
     catch (err) { pttPressed = false; updateState("Mic error: " + err.message); return; }
@@ -508,13 +558,39 @@
 
   $("typeForm").onsubmit = async (e) => {
     e.preventDefault(); const t = $("typeInput").value.trim(); if (!t) return;
-    $("typeInput").value = "";
+    $("typeInput").value = ""; closeHistory(); lastActivity = performance.now();
     try { await ensureSession(false); } catch (err) { updateState("Connection error: " + err.message); return; }
     if (!ws || ws.readyState !== 1) { updateState("Could not connect. Please try again."); return; }
     if (isPlaying()) bargeIn("local");
-    ws.send(JSON.stringify({ type: "text", text: t })); awaitingFirstAudio = true; lastVoiceAt = performance.now();
+    ws.send(JSON.stringify({ type: "text", text: t })); awaitingFirstAudio = true; lastVoiceAt = performance.now(); agentPending = true;
   };
   updateState();
+
+  // ---------- turn the mic off after 10 s with no speech ----------
+  // Long enough to look at a gauge or think, short enough not to leave a mic open on the floor.
+  // The clock only runs while nobody is talking: it is held while the agent speaks, while a tool runs,
+  // and while an answer is on its way (up to 20 s without any message from the server).
+  // The last 3 seconds are counted down on screen. The conversation itself stays open.
+  const SILENCE_MS = 10000, SILENCE_WARN_MS = 3000;
+  let lastActivity = 0, lastServerAt = 0, agentPending = false, silenceWarned = false;
+  setInterval(() => {
+    if (pttMode || !sending || !micWanted) { silenceWarned = false; return; }
+    const now = performance.now();
+    if (isPlaying() || document.querySelector(".tchip.busy") || (agentPending && now - lastServerAt < 20000)) lastActivity = now;
+    const idle = now - lastActivity;
+    if (idle >= SILENCE_MS) {
+      silenceWarned = false; muteMic();
+      updateState(`Mic turned off after ${SILENCE_MS / 1000} s of silence. Tap to talk again; the conversation stays open.`);
+    } else if (idle >= SILENCE_MS - SILENCE_WARN_MS) {
+      silenceWarned = true; talkBtn.classList.add("ending");
+      updateState(`No speech heard. Mic turns off in ${Math.ceil((SILENCE_MS - idle) / 1000)}… (say something to keep it on)`);
+    } else if (silenceWarned) { silenceWarned = false; talkBtn.classList.remove("ending"); updateState(); }
+  }, 250);
+
+  // Test hook (only with ?debug=1): drive the level, noise and silence logic without a microphone.
+  if (/[?&]debug=1/.test(location.search)) window.__ym = {
+    onLevel, fakeMic(on) { sending = on; micWanted = on; lastActivity = performance.now(); updateState(); },
+    state: () => ({ sending, micWanted, pttMode, noiseDb, agentPending }) };
 
   // level meter
   const cv = $("level"), g = cv.getContext("2d");
