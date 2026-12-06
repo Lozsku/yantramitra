@@ -88,7 +88,9 @@ To deploy from your laptop, run the same `PROJECT_ID=yantramitra-516713 bash scr
 | Words the speech recogniser should listen for | `app/prompts.py` (`VOCABULARY`, `vocabulary_note`) |
 | Voice, end-of-speech wait, push-to-talk, Gemini settings | `app/live.py` (`build_config`) |
 | What the agent can do (tools) | `app/tools.py` |
-| Machines, aliases, readings | `data/assets.json`, `app/plant.py` |
+| Machines, aliases, alarm limits | `data/assets.json` |
+| Simulated readings and their history (trend, spikes, the Cooler fan 3 current surge) | `app/plant.py` (`values_at`, `history`) |
+| Evidence attached to a record | `app/tools.py` (`_evidence`) |
 | Manuals, SOPs, wiki pages, shift chats | `data/corpus/` (see its README), then re-index: `PROJECT_ID=yantramitra-516713 python scripts/setup_search.py` |
 | Past work orders | `data/history.json` (seeded into the maintenance API and published as tickets) |
 | What counts as a yes to a read-back | `app/consent.py` |

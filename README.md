@@ -34,9 +34,12 @@ A technician at a noisy kiln fan says *"Kiln ID fan lo vibration ekkuva undi, la
 1. **Gemini Live API** hears the code-mixed speech (native audio, barge-in supported).
 2. The agent calls tools: live readings and alarms, a Vertex AI Search query across manuals, SOPs, the reliability wiki, shift chats and tickets, and past work orders.
 3. It answers in Telugu, naming its sources (manual section 6.3, WO-48213). The answer can come from a chat in another language: the night shift's Telugu message that the bearing's grease nipple is jammed explains why the bearing is heating up.
-4. *"Work order bana do"* → it drafts the work order and **reads it back**.
-5. Only after the technician says yes does it **execute** against the maintenance API, then **verifies** by reading the record back before saying it is done. The yes is checked in code on what was heard ("haan, lekin P2 rakho" is not a yes), and the technician's words are stored on the record.
-6. Jobs that need isolation become a **permit request** that only a shift in-charge can approve on the supervisor board (Google sign-in or supervisor PIN).
+4. *"Cooler fan 3 abhi normal hai, par current baar baar upar jaata hai. Pichle 5 minute mein kya hua?"* → it reads the **last minutes of every reading** from the historian, not just the current value: the current is a normal 505 A now but crossed its 540 A alarm twice in 5 minutes. The machine card shows the same in 5, 15 or 30 minute charts, and the agent's moves between machines are shown as it happens.
+5. *"Work order bana do"* → it drafts the work order and **reads it back**.
+6. Only after the technician says yes does it **execute** against the maintenance API, then **verifies** by reading the record back before saying it is done. The yes is checked in code on what was heard ("haan, lekin P2 rakho" is not a yes), and the technician's words are stored on the record, with the **evidence** it rests on: readings and alarms at that moment, the trend, the documents found and past work orders checked. The supervisor sees it under *Evidence* on the board.
+7. Jobs that need isolation become a **permit request** that only a shift in-charge can approve on the supervisor board (Google sign-in or supervisor PIN).
+
+Past conversations stay in History for 30 days to read or continue. The mic turns off after 10 s of silence, the app suggests noisy-area mode (hold to talk) when the floor is loud, and on a phone the page becomes Chat, Machine, Plant and Agent tabs with the mic at the bottom.
 
 ## Architecture
 

@@ -14,7 +14,7 @@ Both answer from the same Vertex AI Search data store and the same maintenance A
 | Plant documents in Vertex AI Search | **Live.** 19 documents (manuals and SOPs as PDF; wiki, Telugu and Hindi shift chats, tickets as HTML), layout parser, 200-token chunks | data store `yantramitra-docs`, search app `yantramitra-plant-search` (global) |
 | Voice agent searching it | **Live.** `search_knowledge` queries the search app; local index only as a fallback | `app/knowledge.py` |
 | Typed answers at `/api/chat` | **Live.** Gemini Flash with the read-only tools | `app/textagent.py` |
-| ADK engineer agent | **Built and tested locally.** Vertex AI Search grounding (`VertexAiSearchTool`) plus live readings, work order history and spare stock from the YantraMitra API | `engineer_agent/yantramitra_engineer/agent.py` |
+| ADK engineer agent | **Built and tested locally.** Vertex AI Search grounding (`VertexAiSearchTool`) plus live readings, reading history (trend over the last minutes), work order history and spare stock from the YantraMitra API | `engineer_agent/yantramitra_engineer/agent.py` |
 | Agent Engine deployment | Script ready, not deployed (Agent Engine bills for running vCPU and memory) | `engineer_agent/deploy.py` |
 | Gemini Enterprise app | Not set up: needs a Gemini Enterprise subscription or trial on the account | Google Cloud console → Gemini Enterprise |
 
