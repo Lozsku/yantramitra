@@ -84,6 +84,6 @@ def readings(asset_id: str) -> dict:
             alarms.append({"tag": k, "level": "HIGH", "value": v, "limit": lim["alarm"]})
         elif "alarm_low" in lim and v <= lim["alarm_low"]:
             alarms.append({"tag": k, "level": "LOW", "value": v, "limit": lim["alarm_low"]})
-    return {"asset_id": asset_id, "name": a["name"], "values": values, "limits": a["limits"],
+    return {"asset_id": asset_id, "name": a["name"], "area": a.get("area"), "values": values, "limits": a["limits"],
             "active_alarms": alarms, "trend_last_6h": trend_6h, "source": "plant historian (simulated)",
             "timestamp": int(time.time())}

@@ -7,7 +7,7 @@ Browser -> server:
   {"type": "ptt", "on": true|false}                   push-to-talk press / release (mode "ptt")
   {"type": "barge_in", "heard_s": x, "total_s": y}    the browser cut the agent's audio because the technician spoke
 Server -> browser: binary frames of 24 kHz PCM16 audio, and JSON events:
-  ready, history, input_transcript, output_transcript, tool_call, tool_result, interrupted,
+  ready, history, input_transcript, output_transcript, tool_call, tool_result, focus, interrupted,
   turn_complete, latency, usage, reconnecting, resumed, error, closed
 """
 import asyncio
@@ -19,7 +19,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import auth, config, guard, memory
+from . import auth, config, guard, memory, plant
 from .prompts import GREETING, SYSTEM_PROMPT, VOCABULARY, vocabulary_note
 from .tools import DECLARATIONS, ToolBox
 
@@ -64,6 +64,17 @@ def build_config(mode: str = "vad", asr_hints: bool = None) -> types.LiveConnect
             activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS),
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
     )
+
+
+def focus_of(args: dict, result: dict):
+    """The machine a tool call was about, if any (from its result, else from the asset it was asked for)."""
+    if not isinstance(result, dict) or result.get("error"):
+        return None
+    aid = result.get("asset_id") or (result.get("record") or {}).get("asset_id")
+    if not aid and (args or {}).get("asset"):
+        a = plant.find_asset(str(args["asset"]))
+        aid = a and a["id"]
+    return plant.assets().get(aid) if aid else None
 
 
 def make_client() -> genai.Client:
@@ -167,12 +178,14 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                     if attempt == 0:
                         await send_event({"type": "ready", "model": config.LIVE_MODEL, "max_seconds": config.MAX_SESSION_SECONDS,
                                           "mode": mode, "user": user and {"name": user["name"], "picture": user["picture"]},
-                                          "remembered": memory.has_context(mem)})
+                                          "remembered": memory.has_context(mem),
+                                          "conversation": {"id": mem["id"], "title": mem.get("title", "")}})
                         # A session opened by a typed question must answer that question, not greet first.
                         greet = hello.get("greet", True) is not False
                         if memory.has_context(mem):
-                            await send_event({"type": "history", "lines": [l for l in mem["lines"] if l[0] != "tool"],
-                                              "records": mem["records"], "asset": mem["asset"]})
+                            await send_event({"type": "history", "id": mem["id"], "title": mem.get("title", ""),
+                                              "lines": mem["lines"][-120:], "records": mem["records"],
+                                              "asset": mem["asset"], "assets": mem["assets"]})
                             opener = memory.context_prompt(mem, "welcome_back" if greet else "context")
                         else:
                             opener = GREETING if greet else None
@@ -306,6 +319,12 @@ async def run_session(ws: WebSocket, client_ip: str, client_factory=make_client)
                                         result = await tb.run(fc.name, dict(fc.args or {}))
                                         await send_event({"type": "tool_result", "name": fc.name, "result": result})
                                         memory.note_tool(mem, fc.name, result)
+                                        a = focus_of(dict(fc.args or {}), result)
+                                        if a:
+                                            prev = memory.note_focus(mem, a["id"], a["name"])
+                                            if prev is not False:
+                                                await send_event({"type": "focus", "via": fc.name, "previous": prev,
+                                                                  "asset": {"id": a["id"], "name": a["name"], "area": a.get("area")}})
                                         responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                                     await session.send_tool_response(function_responses=responses)
                                     remember()

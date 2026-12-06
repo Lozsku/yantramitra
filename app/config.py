@@ -26,6 +26,9 @@ ASR_LANGUAGES = os.getenv("ASR_LANGUAGES", "te-IN,hi-IN,ta-IN,mr-IN,en-IN").spli
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "")      # e.g. a plant's Workspace domain
 MEMORY_HOURS = float(os.getenv("MEMORY_HOURS", "12"))  # roughly one shift
+# Past conversations stay listed (to read or continue) for HISTORY_DAYS, at most MAX_CONVERSATIONS per person.
+HISTORY_DAYS = float(os.getenv("HISTORY_DAYS", "30"))
+MAX_CONVERSATIONS = int(os.getenv("MAX_CONVERSATIONS", "30"))
 
 # Who may approve permits on /board: Google accounts in SUPERVISOR_EMAILS (comma separated),
 # or anyone with SUPERVISOR_PIN (for a shared shift-office screen, or demo judges).

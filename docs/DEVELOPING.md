@@ -116,7 +116,9 @@ To deploy from your laptop, run the same `PROJECT_ID=yantramitra-516713 bash scr
 | `MAX_CONCURRENT_SESSIONS` | `3` | People talking at once | edit |
 | `DAILY_VOICE_MINUTES` | `120` | Voice minutes per day for the whole service | edit |
 | `GOOGLE_CLIENT_ID` | the client above | Turns on Google sign-in (to turn it off, delete it from `deploy.sh`) | yes |
-| `MEMORY_HOURS` | `12` | How long conversation memory is kept | yes |
+| `MEMORY_HOURS` | `12` | How long the current conversation is picked up again by the next session | yes |
+| `HISTORY_DAYS` | `30` | How long past conversations stay in History, to read or continue | edit |
+| `MAX_CONVERSATIONS` | `30` | Past conversations kept per person (oldest are deleted first) | edit |
 | `ALLOWED_DOMAIN` | empty | Only allow sign-in from one Google Workspace domain | yes |
 | `LIVE_ASR_HINTS` | `1` | Language and vocabulary hints for speech recognition | yes |
 | `SERVICE_ENABLED` | `1` | `0` pauses the demo | no: use the pause command below; a deploy turns the demo back on |

@@ -68,20 +68,63 @@ def plant_asset(asset: str):
 
 @app.get("/api/config")
 def client_config():
-    return {"google_client_id": config.GOOGLE_CLIENT_ID or None, "memory_hours": config.MEMORY_HOURS}
+    from .tools import DECLARATIONS
+    return {"google_client_id": config.GOOGLE_CLIENT_ID or None, "memory_hours": config.MEMORY_HOURS,
+            "tools": [d["name"] for d in DECLARATIONS]}
 
 
-class ForgetIn(BaseModel):
+class WhoIn(BaseModel):
+    """Who is asking: the signed-in Google account, otherwise the random id this browser keeps.
+    Sent in the body, never the URL, so the token stays out of logs."""
     device: str = ""
     id_token: str = ""
+    id: str = ""
+
+
+def _uid(body: WhoIn) -> str:
+    user = auth.verify(body.id_token)
+    return user["uid"] if user else "d:" + body.device[:80]
 
 
 @app.post("/api/memory/forget")
-def forget(body: ForgetIn):
-    """'New conversation': clear what the agent remembers for this person (or this browser)."""
-    user = auth.verify(body.id_token)
-    uid = user["uid"] if user else "d:" + body.device[:80]
-    memory.forget(uid)
+def forget(body: WhoIn):
+    """'New conversation': the next session starts fresh. The old one stays in the history list."""
+    memory.forget(_uid(body))
+    return {"ok": True}
+
+
+def _public(conv: dict) -> dict:
+    return {k: conv[k] for k in ("id", "title", "started", "updated", "lines", "asset", "assets", "records")} | {
+        "drafts": [{"id": k, "read_back": v.get("read_back")} for k, v in conv["drafts"].items()]}
+
+
+@app.post("/api/conversations")
+def conversations(body: WhoIn):
+    """Past conversations, newest first, plus the active one in full so the page can show it on load."""
+    uid = _uid(body)
+    h = memory.history(uid)
+    active = memory.get(uid, h["active"]) if h["active"] else None
+    return h | {"current": _public(active) if active else None,
+                "keep_days": config.HISTORY_DAYS, "memory_hours": config.MEMORY_HOURS}
+
+
+@app.post("/api/conversations/get")
+def conversation_get(body: WhoIn):
+    conv = memory.get(_uid(body), body.id)
+    return _public(conv) if conv else JSONResponse({"error": "no such conversation"}, status_code=404)
+
+
+@app.post("/api/conversations/resume")
+def conversation_resume(body: WhoIn):
+    """Continue an earlier conversation: the next voice or typed session picks it up."""
+    conv = memory.resume(_uid(body), body.id)
+    return _public(conv) if conv else JSONResponse({"error": "no such conversation"}, status_code=404)
+
+
+@app.post("/api/conversations/delete")
+def conversation_delete(body: WhoIn):
+    if not memory.delete(_uid(body), body.id):
+        return JSONResponse({"error": "no such conversation"}, status_code=404)
     return {"ok": True}
 
 

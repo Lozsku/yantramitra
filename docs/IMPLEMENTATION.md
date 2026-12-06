@@ -66,7 +66,7 @@ Things to notice:
 
 * Audio flows continuously. The browser sends small binary frames; the server forwards them straight to Gemini. Gemini's own voice activity detection decides when the technician has finished.
 * Tool calls happen inside the Live session. Gemini decides which tool to call; the server runs it and returns the result in the same session, so the spoken answer is grounded in real data.
-* The browser gets a side channel of JSON events (transcripts, tool calls, tool results, latency, token usage) to draw the conversation, the sources panel and the agent actions log.
+* The browser gets a side channel of JSON events (transcripts, tool calls, tool results, machine focus changes, latency, token usage) to draw the conversation, the sources panel and the agent actions log.
 
 ## 4. Gemini Live configuration
 
@@ -213,7 +213,7 @@ During testing, the Gemini Live service once closed the connection with error 10
 
 ## 11. Interruptions, memory and sign-in
 
-Testing the deployed app showed three problems. This section explains each one and how it is fixed.
+Testing the deployed app showed four problems. This section explains each one and how it is fixed.
 
 ### Talking over the agent did not stop it
 
@@ -236,10 +236,30 @@ Testing the deployed app showed three problems. This section explains each one a
 **Fix.**
 
 * Tapping the mic now **mutes** it. The session stays open, so typing and talking continue in the same conversation. Muting also releases the microphone (the browser's recording indicator goes off) and tells Gemini the audio stream has paused; the next tap opens the mic again.
-* **Conversation memory** (`app/memory.py`) is saved after every turn and every tool call: the last 16 lines of conversation, the last machine discussed, the records raised (work orders, permits) and drafts still waiting for a yes. It lives in Firestore for one shift (12 hours, `MEMORY_HOURS`).
-* When a new session starts, the server reloads that memory, shows the earlier conversation in the page, and gives Gemini a short note: last machine, records raised, open drafts and recent lines. The agent welcomes the technician back instead of greeting a stranger.
+* **Conversation memory** (`app/memory.py`) is saved after every turn and every tool call: the transcript, tool calls, the machines discussed, the records raised (work orders, permits) and drafts still waiting for a yes. The current conversation is picked up again by the next session for one shift (12 hours, `MEMORY_HOURS`).
+* When a new session starts, the server reloads that conversation and gives Gemini a short note: last machine, records raised, open drafts and the last 16 lines. The agent welcomes the technician back instead of greeting a stranger.
 * A draft carried over from an earlier session still needs a **new** spoken yes in the new session before anything is written.
-* **New conversation** clears the memory for that person.
+
+### Past conversations could not be seen or continued
+
+**Why it happened.** The earlier conversation reached the page only inside the first message of a new voice session, so a reloaded page was blank until the technician tapped the mic. "New conversation" deleted the memory, and only the last 16 lines were ever kept, so there was nothing to go back to.
+
+**Fix.**
+
+* Each conversation is its own Firestore document (`conversations/<person>__<id>`, up to 300 lines). The person's index (`memory/<person>`) lists them with a title (the first question), the machines discussed, the records raised and when it was last used, and marks which one is active.
+* The page asks for that index on load (`POST /api/conversations`) and shows the active conversation straight away, before any session is opened.
+* **History** lists past conversations. Each one can be read (tool calls and machine switches included), **continued** (`/api/conversations/resume` makes it active; the next session gets its context, and drafts from another shift are dropped rather than confirmed late) or **deleted**.
+* **New conversation** starts a fresh one; the old one stays in History for `HISTORY_DAYS` (30), at most `MAX_CONVERSATIONS` (30) per person.
+* The person is identified from the body of the request (Google ID token or the browser's random id), never the URL, and one person cannot open another's conversation id.
+* Memory written by the earlier version is turned into the first conversation the first time it is read.
+
+### Which machine is the agent working on?
+
+The plant has four machines, but the page showed only one card, and nothing showed when the agent moved from one machine to another.
+
+* **Plant panel**: every machine with a status dot (green normal, amber alarm, red trip), its main reading and how many are in alarm, refreshed every 5 seconds. The machine the agent is working on is outlined and tagged **Agent focus**; machines already discussed are tagged. Tapping any machine shows its readings without moving the agent.
+* **Focus events**: after every tool call, the server works out which machine it was about (from the result, else from the asset asked for). When that changes, it sends `focus` and records it in the conversation. The page draws "Moved from Kiln-2 ID fan to Cooler fan 3" in the transcript, flashes the machine and its card, and updates the trail of machines at the top of the conversation.
+* **Agent tools**: the eight tools are shown as chips. A chip lights up while its tool runs and counts how often it was used.
 
 ### Who is the technician? Google sign-in
 
@@ -259,7 +279,7 @@ Sign-in is optional, so judges and visitors can still try the demo without an ac
 * **Playback** schedules 24 kHz PCM chunks back to back and tracks how much of the current answer has actually been played, for the barge-in note above.
 * **Mic button:** tap to talk, tap again to mute (the session stays open, the microphone is released). In push-to-talk mode, hold to talk; the microphone is released a few seconds after the last release.
 * **Typing** works in the same session, with or without the mic.
-* **Panels:** live readings for the machine being discussed, the conversation, sources used, an agent actions log with tool timings, the confirm card, and latency and token counters.
+* **Panels:** live readings for the machine being discussed; the conversation with its trail of machines and History; the plant (every machine, its status and the agent's focus); the agent's tools, lit while running; sources used; an agent actions log with tool timings; the confirm card; and latency and token counters.
 
 <p align="center"><img src="images/03_permit_requested.jpg" alt="Permit requested" width="760"></p>
 
@@ -306,7 +326,9 @@ Details are in [COSTS.md](COSTS.md).
 * A hedged model call returns the fast duplicate when the first request hangs.
 * The whole WebSocket voice loop against a scripted fake Gemini Live session (greeting, speech, tool call, spoken answer, interruption).
 * A dropped Gemini connection resumes with the earlier conversation.
-* Memory survives a closed session: a new session on the same browser gets the earlier conversation, and "New conversation" clears it.
+* Memory survives a closed session: a new session on the same browser gets the earlier conversation.
+* "New conversation" keeps the old one in History; the active conversation is returned on page load; another browser cannot read it; a past conversation can be continued (the next session gets its context) and deleted; memory saved by the earlier version is kept.
+* A tool call about another machine moves the focus once (no marker for the same machine again), and a failed call moves nothing.
 * A barge-in tells Gemini only the part of the answer that was actually heard.
 * Push-to-talk turns off automatic voice detection and sends activity start and end signals.
 * Muting the mic ends the audio stream without ending the conversation, even if Gemini refuses the signal.
@@ -352,7 +374,7 @@ What this shows against the reviewers' two asks:
 app/
   main.py        FastAPI app: pages, /ws, /api/plant, /api/chat, startup
   live.py        Gemini Live bridge, latency, barge-in handling, push-to-talk, reconnect with context
-  memory.py      conversation memory per person or browser, for one shift
+  memory.py      conversations per person or browser: the active one for a shift, past ones in History
   auth.py        optional Google sign-in (ID token verification)
   tools.py       tool declarations, ToolBox, confirm gate, verification
   consent.py     did the technician say yes? (word lists in 5 languages, then Gemini Flash-Lite)

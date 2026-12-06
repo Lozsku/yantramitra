@@ -29,6 +29,11 @@ class SqliteStore:
             self._db.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?)", (coll, doc_id, json.dumps(body)))
             self._db.commit()
 
+    def delete(self, coll: str, doc_id: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM docs WHERE coll=? AND id=?", (coll, doc_id))
+            self._db.commit()
+
     def list(self, coll: str) -> list:
         with self._lock:
             rows = self._db.execute("SELECT body FROM docs WHERE coll=?", (coll,)).fetchall()
@@ -56,6 +61,9 @@ class FirestoreStore:
 
     def put(self, coll, doc_id, body):
         self._db.collection(coll).document(doc_id).set(body)
+
+    def delete(self, coll, doc_id):
+        self._db.collection(coll).document(doc_id).delete()
 
     def list(self, coll):
         return [d.to_dict() for d in self._db.collection(coll).stream()]

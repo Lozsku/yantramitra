@@ -6,37 +6,152 @@
   let playHead = 0, playing = [], agentTurnOpen = false, userBubble = null, agentBubble = null;
   let lastVoiceAt = 0, awaitingFirstAudio = false, levelVal = 0, pendingText = null;
 
-  // ---------- asset card ----------
+  function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+  // ---------- the plant: every machine, which one the agent is on, which one you are looking at ----------
   const LABELS = { vibration_mm_s: "Vibration mm/s", de_bearing_temp_c: "DE bearing °C", nde_bearing_temp_c: "NDE bearing °C",
     motor_current_a: "Motor current A", pressure_bar: "Pressure bar", oil_temp_c: "Oil °C" };
-  let currentAsset = "KL2-IDF-01";
-  async function refreshAsset() {
+  let plant = {};            // asset id -> latest readings
+  let focusAsset = null;     // the machine the agent is working on (from its tool calls)
+  let viewAsset = null;      // a machine the technician tapped to look at; null = follow the agent
+  let convAssets = [];       // machines discussed in this conversation, in order
+  const shown = () => viewAsset || focusAsset || Object.keys(plant)[0];
+  const level = (a) => !a ? "unknown" : a.active_alarms.some((x) => x.level === "TRIP") ? "trip" : a.active_alarms.length ? "alarm" : "ok";
+
+  async function refreshPlant() {
     try {
-      const r = await fetch(`/api/plant/${currentAsset}`); const a = await r.json();
-      $("assetName").textContent = a.name;
-      const alarmTags = new Set(a.active_alarms.map((x) => x.tag));
-      $("assetMetrics").innerHTML = Object.entries(a.values).map(([k, v]) =>
-        `<div class="metric ${alarmTags.has(k) ? "alarm" : ""}"><small>${LABELS[k] || k}</small><b>${v}</b></div>`).join("");
-      const al = $("assetAlarm");
-      if (a.active_alarms.length) { al.className = "pill bad"; al.textContent = a.active_alarms.map((x) => `${LABELS[x.tag] || x.tag} ${x.level}`).join(", "); }
-      else { al.className = "pill ok"; al.textContent = "normal"; }
+      const list = await (await fetch("/api/plant")).json();
+      plant = Object.fromEntries(list.map((a) => [a.asset_id, a]));
+      renderPlant(); renderAssetCard(); renderTrail();
     } catch (e) {}
   }
-  refreshAsset(); setInterval(refreshAsset, 5000);
+  function renderPlant() {
+    const ids = Object.keys(plant), alarms = ids.filter((id) => level(plant[id]) !== "ok").length;
+    $("plantCount").textContent = `· ${ids.length} machines`;
+    const sum = $("plantSummary");
+    sum.className = "pill " + (alarms ? "bad" : "ok"); sum.textContent = alarms ? `${alarms} in alarm` : "all normal";
+    $("plantList").innerHTML = ids.map((id) => {
+      const a = plant[id], lv = level(a), main = Object.entries(a.values)[0] || [];
+      const tags = [id === focusAsset ? `<span class="tag focus">Agent focus</span>` : "",
+        id === viewAsset && id !== focusAsset ? `<span class="tag view">Viewing</span>` : "",
+        convAssets.includes(id) && id !== focusAsset ? `<span class="tag seen">discussed</span>` : ""].join("");
+      return `<button type="button" role="listitem" class="machine ${id === focusAsset ? "isfocus" : ""} ${id === shown() ? "shown" : ""}" data-id="${esc(id)}">
+        <span class="dot ${lv}" title="${lv}"></span>
+        <span class="mname"><b>${esc(a.name)}</b><small>${esc(a.area || "")} · ${esc(id)}</small></span>
+        <span class="mval"><small>${esc(LABELS[main[0]] || main[0] || "")}</small><b>${esc(main[1] ?? "")}</b></span>${tags}</button>`;
+    }).join("");
+  }
+  $("plantList").onclick = (e) => {
+    const b = e.target.closest(".machine"); if (!b) return;
+    viewAsset = b.dataset.id === focusAsset ? null : b.dataset.id; renderPlant(); renderAssetCard();
+  };
+  $("backToFocus").onclick = (e) => { e.preventDefault(); viewAsset = null; renderPlant(); renderAssetCard(); };
+  function renderAssetCard() {
+    const a = plant[shown()]; if (!a) return;
+    const following = !viewAsset || viewAsset === focusAsset;
+    $("assetLabel").textContent = focusAsset && following ? "Agent focus" : focusAsset ? "Viewing · agent is on " + (plant[focusAsset] || {}).name : "Machine";
+    $("assetCard").classList.toggle("following", !!focusAsset && following);
+    $("backToFocus").classList.toggle("hidden", following || !focusAsset);
+    $("assetName").textContent = a.name;
+    const alarmTags = new Set(a.active_alarms.map((x) => x.tag));
+    $("assetMetrics").innerHTML = Object.entries(a.values).map(([k, v]) =>
+      `<div class="metric ${alarmTags.has(k) ? "alarm" : ""}"><small>${LABELS[k] || k}</small><b>${v}</b></div>`).join("");
+    const al = $("assetAlarm");
+    if (a.active_alarms.length) { al.className = "pill bad"; al.textContent = a.active_alarms.map((x) => `${LABELS[x.tag] || x.tag} ${x.level}`).join(", "); }
+    else { al.className = "pill ok"; al.textContent = "normal"; }
+  }
+  // Machines this conversation has been through, latest last: "Kiln-2 ID fan → Cooler fan 3".
+  function renderTrail() {
+    const t = $("trail");
+    if (!convAssets.length) { t.classList.add("hidden"); return; }
+    t.classList.remove("hidden");
+    t.innerHTML = `<small class="muted">Machines in this conversation:</small> ` + convAssets.map((id) =>
+      `<span class="chip ${id === focusAsset ? "on" : ""}"><span class="dot ${level(plant[id])}"></span>${esc((plant[id] || {}).name || id)}</span>`).join(`<span class="arrow">→</span>`);
+  }
+  function flash(el) { if (!el) return; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+  function setFocus(id, { divider = false, from = null, via = "" } = {}) {
+    if (!id) return;
+    const changed = id !== focusAsset;
+    focusAsset = id; viewAsset = null;
+    convAssets = convAssets.filter((x) => x !== id).concat(id);
+    renderPlant(); renderAssetCard(); renderTrail();
+    if (changed) { flash($("assetCard")); flash(document.querySelector(`.machine[data-id="${CSS.escape(id)}"]`)); }
+    if (divider && changed) focusDivider(convo, id, from && from.id, via);
+  }
+  function focusDivider(box, id, fromId, via) {
+    const a = plant[id] || {}, f = fromId && plant[fromId];
+    const d = document.createElement("div"); d.className = "msg focusmark";
+    d.innerHTML = `<span class="dot ${level(plant[id])}"></span><span>${f ? `Moved from <s>${esc(f.name)}</s> to` : "Now on"} <b>${esc(a.name || id)}</b>${a.area ? ` · ${esc(a.area)}` : ""}</span>${via ? `<small>${esc(TOOL_LABEL[via] || via)}</small>` : ""}`;
+    box.appendChild(d); box.scrollTop = 1e9;
+  }
+  refreshPlant(); setInterval(refreshPlant, 5000);
+
+  // ---------- the agent's tools: which exist, which is running now ----------
+  const TOOL_LABEL = { get_asset_status: "Live readings", search_knowledge: "Plant documents", get_work_order_history: "Work order history",
+    check_spare_stock: "Spare stock", propose_work_order: "Draft work order", propose_permit: "Draft permit",
+    confirm_action: "Execute after yes", cancel_action: "Cancel draft" };
+  const toolUses = {};
+  function renderToolChips(names) {
+    $("toolCount").textContent = `· ${names.length}`;
+    $("toolChips").innerHTML = names.map((n) => `<span class="tchip" data-tool="${esc(n)}" title="${esc(n)}">${esc(TOOL_LABEL[n] || n)}<i></i></span>`).join("");
+  }
+  function toolChip(name, state) {
+    const c = document.querySelector(`.tchip[data-tool="${CSS.escape(name)}"]`); if (!c) return;
+    if (state === "busy") { c.classList.add("busy"); return; }
+    c.classList.remove("busy"); c.classList.add("used"); c.classList.toggle("err", state === "err");
+    toolUses[name] = (toolUses[name] || 0) + 1; c.querySelector("i").textContent = toolUses[name];
+  }
+  // A dropped session or a cut-off answer must not leave a tool looking busy.
+  function idleTools() { document.querySelectorAll(".tchip.busy").forEach((c) => c.classList.remove("busy")); }
+  renderToolChips(Object.keys(TOOL_LABEL));
 
   // ---------- conversation UI ----------
-  function bubble(cls, text) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; convo.appendChild(d); convo.scrollTop = 1e9; return d; }
+  function bubble(cls, text, box = convo) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; box.appendChild(d); box.scrollTop = 1e9; return d; }
   function sys(text) { bubble("sys", text); }
   function toolLog(name, info, ms, ok = true) {
     const d = document.createElement("div"); d.className = "tl" + (ok ? "" : " err");
     d.innerHTML = `<span class="n">${name}</span>${ms != null ? `<span class="ms">${ms} ms</span>` : ""}<div>${info}</div>`;
     $("toolLog").prepend(d);
   }
-  function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  const ago = (ts) => { const s = Date.now() / 1000 - ts; return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+  const when = (ts) => new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+  // Draw a saved transcript: [role, text, time, asset id]. Tool calls become a row of small chips,
+  // machine switches become a divider, so a past conversation reads like it did live.
+  function drawLines(box, lines, cls = "") {
+    let tools = null, last = null;
+    for (const [role, text, , aid] of lines) {
+      if (role === "tool") {
+        const name = String(text).split(" -> ")[0];
+        if (!tools) { tools = document.createElement("div"); tools.className = "msg toolrow"; box.appendChild(tools); }
+        tools.insertAdjacentHTML("beforeend", `<span class="tchip small used">${esc(TOOL_LABEL[name] || name)}</span>`);
+        continue;
+      }
+      tools = null;
+      if (role === "focus") { focusDivider(box, aid, last, ""); last = aid; continue; }
+      if (String(text).trim()) bubble((role === "user" ? "user" : "agent") + (cls ? " " + cls : ""), text, box);
+    }
+  }
+  let shownConv = null;   // id of the conversation on screen
+  function showConversation(c, label, live = false) {
+    convo.innerHTML = ""; $("toolLog").innerHTML = ""; $("confirmBox").className = "confirm hidden";
+    $("sources").innerHTML = `<small class="muted">Manual pages, SOPs and past work orders appear here.</small>`;
+    shownConv = c ? c.id : null; $("convTitle").textContent = c && c.title ? "· " + c.title : "";
+    convAssets = []; focusAsset = null;
+    if (!c) { renderPlant(); renderAssetCard(); renderTrail(); return; }
+    if (label) bubble("sep", label);
+    drawLines(convo, c.lines || [], "earlier");
+    (c.records || []).forEach((r) => bubble("sys", `${r.id} ${r.status}: ${r.what || ""}`));
+    (c.drafts || []).forEach((d) => { const box = $("confirmBox"); box.className = "confirm"; box.innerHTML = `<b>Still waiting for your "yes"</b><div>${esc(d.read_back)}</div><small class="muted">Draft ${esc(d.id)}: nothing has been written yet.</small>`; });
+    convAssets = (c.assets || []).slice();
+    if (c.asset && c.asset.id) setFocus(c.asset.id); else { renderPlant(); renderAssetCard(); renderTrail(); }
+    bubble("sep", live ? "Now" : "Tap the mic or type to continue");
+  }
 
   function onTool(ev) {
-    if (ev.type === "tool_call") { toolLog(ev.name, esc(JSON.stringify(ev.args)), null); return; }
+    if (ev.type === "tool_call") { toolChip(ev.name, "busy"); toolLog(ev.name, esc(JSON.stringify(ev.args)), null); return; }
     const r = ev.result || {}, ok = !r.error;
+    toolChip(ev.name, ok ? "ok" : "err");
     toolLog(ev.name + (ok ? " ✓" : " ✗"), esc(ok ? summarize(ev.name, r) : r.error), r._ms, ok);
     if (ev.name === "search_knowledge" && r.results) {
       const excerpt = (t) => t.split("\n").filter((l) => l.trim() && !l.startsWith("#")).join(" ").slice(0, 180);
@@ -47,7 +162,6 @@
     if (ev.name === "get_work_order_history" && r.work_orders) {
       $("sources").insertAdjacentHTML("afterbegin", r.work_orders.slice(0, 2).map((w) => `<div class="src"><b>${w.id}</b>${esc(w.problem)} → ${esc(w.action)}</div>`).join(""));
     }
-    if (ev.name === "get_asset_status" && r.asset_id) { currentAsset = r.asset_id; refreshAsset(); }
     const box = $("confirmBox");
     if ((ev.name === "propose_work_order" || ev.name === "propose_permit") && r.draft_id) {
       box.className = "confirm"; box.innerHTML = `<b>Waiting for your "yes"</b><div>${esc(r.read_back)}</div><small class="muted">Draft ${r.draft_id}: nothing has been written yet.</small>`;
@@ -83,20 +197,85 @@
     sc.onload = () => {
       google.accounts.id.initialize({ client_id: c.google_client_id, callback: (resp) => {
         idToken = resp.credential; try { sessionStorage.setItem("ym_idt", idToken); } catch (e) {}
-        endSession(); sys("Signed in. Your conversation now follows you to any device.");
+        endSession();
         const p = JSON.parse(atob(idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); showUser({ name: p.name, picture: p.picture });
+        loadConversations().then(() => sys("Signed in. Your conversations now follow you to any device."));
       } });
       google.accounts.id.renderButton($("gsiBtn"), { type: "standard", size: "medium", text: "signin_with" });
       if (!idToken) $("gsiBtn").classList.remove("hidden");
     };
     document.head.appendChild(sc);
   }).catch(() => {});
-  $("signOut").onclick = (e) => { e.preventDefault(); idToken = null; try { sessionStorage.removeItem("ym_idt"); } catch (er) {} endSession(); showUser(null); sys("Signed out."); };
-  $("newChat").onclick = async (e) => {
-    e.preventDefault(); endSession();
-    await fetch("/api/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: deviceId, id_token: idToken }) }).catch(() => {});
-    convo.innerHTML = ""; $("confirmBox").className = "confirm hidden"; $("toolLog").innerHTML = ""; sys("New conversation. Earlier context cleared.");
+  $("signOut").onclick = (e) => { e.preventDefault(); idToken = null; try { sessionStorage.removeItem("ym_idt"); } catch (er) {} endSession(); showUser(null); loadConversations().then(() => sys("Signed out.")); };
+
+  // ---------- past conversations: shown on load, listed in History, can be continued or deleted ----------
+  const api = (path, extra = {}) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ device: deviceId, id_token: idToken || "", ...extra }) }).then((r) => r.ok ? r.json() : Promise.reject(r));
+  let historyItems = [], activeConv = null, previewing = null;
+  function setHistoryCount(n) { const c = $("historyCount"); c.textContent = n; c.classList.toggle("hidden", !n); }
+  async function loadConversations() {
+    try {
+      const h = await api("/api/conversations");
+      historyItems = h.items; activeConv = h.active; setHistoryCount(h.items.length);
+      $("historyNote").textContent = `Kept for ${h.keep_days} days${idToken ? " on your Google account" : " on this browser (sign in to see them on any device)"}.`;
+      if (h.current) showConversation(h.current, `Continuing your conversation from ${ago(h.current.updated)}`);
+      else showConversation(null);
+      return h;
+    } catch (e) { return null; }
+  }
+  function renderHistoryList() {
+    $("historyView").classList.add("hidden"); $("historyList").classList.remove("hidden"); $("historyHead").textContent = "Past conversations";
+    $("historyList").innerHTML = historyItems.length ? historyItems.map((it) => `
+      <button type="button" class="hitem ${it.id === shownConv ? "current" : ""}" data-id="${esc(it.id)}">
+        <span class="row"><b>${esc(it.title || "Conversation")}</b><small class="muted">${esc(ago(it.updated))}</small></span>
+        ${it.last ? `<small class="muted hlast">${esc(it.last)}</small>` : ""}
+        <span class="hmeta">${(it.assets || []).map((id) => `<span class="chip"><span class="dot ${level(plant[id])}"></span>${esc((plant[id] || {}).name || id)}</span>`).join("")}
+          ${(it.records || []).map((r) => `<span class="chip rec">${esc(r)}</span>`).join("")}
+          <small class="muted">${it.turns} question${it.turns === 1 ? "" : "s"}${it.id === shownConv ? " · on screen now" : ""}</small></span>
+      </button>`).join("") : `<p class="muted">No past conversations yet. They appear here once you have asked something.</p>`;
+  }
+  $("historyBtn").onclick = async () => {
+    $("historyPanel").classList.remove("hidden");
+    $("historyList").innerHTML = `<p class="muted">Loading…</p>`;
+    try { const h = await api("/api/conversations"); historyItems = h.items; activeConv = h.active; setHistoryCount(h.items.length); } catch (e) {}
+    renderHistoryList();
   };
+  $("historyClose").onclick = () => $("historyPanel").classList.add("hidden");
+  $("historyBack").onclick = renderHistoryList;
+  $("historyList").onclick = async (e) => {
+    const b = e.target.closest(".hitem"); if (!b) return;
+    try { previewing = await api("/api/conversations/get", { id: b.dataset.id }); } catch (er) { return; }
+    $("historyList").classList.add("hidden"); $("historyView").classList.remove("hidden");
+    $("historyHead").textContent = previewing.title || "Conversation";
+    $("historyMeta").innerHTML = `Started ${esc(when(previewing.started))} · last used ${esc(ago(previewing.updated))}` +
+      (previewing.records.length ? ` · raised ${previewing.records.map((r) => esc(r.id)).join(", ")}` : "");
+    const box = $("historyConvo"); box.innerHTML = ""; drawLines(box, previewing.lines); box.scrollTop = 0;
+    $("historyResume").textContent = previewing.id === shownConv ? "Back to it" : "Continue this conversation";
+  };
+  $("historyResume").onclick = async () => {
+    if (!previewing) return;
+    $("historyPanel").classList.add("hidden");
+    if (previewing.id === shownConv) return;
+    endSession(); stopMic(); updateState();
+    try { const c = await api("/api/conversations/resume", { id: previewing.id }); activeConv = c.id; showConversation(c, `Continuing "${c.title || "conversation"}" from ${when(c.started)}`); }
+    catch (er) { sys("⚠ Could not open that conversation."); }
+  };
+  $("historyDelete").onclick = async () => {
+    if (!previewing) return;
+    const id = previewing.id;
+    try { await api("/api/conversations/delete", { id }); } catch (er) { return; }
+    historyItems = historyItems.filter((it) => it.id !== id); setHistoryCount(historyItems.length); previewing = null;
+    if (id === shownConv) { endSession(); stopMic(); updateState(); showConversation(null); sys("Conversation deleted."); }
+    renderHistoryList();
+  };
+  $("newChat").onclick = async (e) => {
+    e.preventDefault(); endSession(); stopMic(); updateState();
+    await api("/api/memory/forget").catch(() => {});
+    showConversation(null); sys("New conversation. The previous one is saved in History.");
+    api("/api/conversations").then((h) => { historyItems = h.items; setHistoryCount(h.items.length); }).catch(() => {});
+  };
+  fetch("/api/config").then((r) => r.json()).then((c) => { if (c.tools) renderToolChips(c.tools); }).catch(() => {});
+  loadConversations();
 
   // ---------- audio out (24 kHz PCM16) ----------
   let outCtx = null, answerStart = 0, answerQueued = 0;
@@ -241,35 +420,34 @@
     switch (ev.type) {
       case "ready": $("modelName").textContent = ev.model; if (ev.user) showUser(ev.user);
         if (!ev.remembered) sys("Connected to " + ev.model);
+        if (ev.conversation) { shownConv = ev.conversation.id; activeConv = ev.conversation.id; }
         readyResolve && readyResolve(); updateState(); break;
-      case "history": {
-        convo.innerHTML = "";
-        bubble("sep", "Earlier in this shift");
-        ev.lines.forEach(([r, t]) => bubble((r === "user" ? "user" : "agent") + " earlier", t));
-        (ev.records || []).forEach((r) => bubble("sys", `${r.id} ${r.status}: ${r.what || ""}`));
-        bubble("sep", "Now");
-        if (ev.asset && ev.asset.id) { currentAsset = ev.asset.id; refreshAsset(); }
+      case "history":
+        // Already on screen (shown on page load or picked from History): keep it, just sync the machine.
+        if (ev.id !== shownConv || !convo.querySelector(".msg.user, .msg.agent")) showConversation(ev, "Earlier in this conversation", true);
+        else if (ev.asset && ev.asset.id) setFocus(ev.asset.id);
         break;
-      }
+      case "focus": setFocus(ev.asset.id, { divider: true, from: ev.previous, via: ev.via }); break;
       case "input_transcript":
         dropAudio = false;
         if (!userBubble) { userBubble = bubble("user", ""); agentBubble = null; }
+        if (!$("convTitle").textContent) $("convTitle").textContent = "· " + ev.text.slice(0, 70);
         userBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
       case "output_transcript":
         if (dropAudio) break;
         if (!agentBubble) agentBubble = bubble("agent", "");
         agentBubble.textContent += ev.text; convo.scrollTop = 1e9; break;
       case "interrupted": if (isPlaying()) bargeIn("server"); else { stopPlayback(); agentBubble = null; agentTurnOpen = false; } dropAudio = false; break;
-      case "turn_complete": agentTurnOpen = false; agentBubble = null; userBubble = null; dropAudio = false;
+      case "turn_complete": idleTools(); agentTurnOpen = false; agentBubble = null; userBubble = null; dropAudio = false;
         if (pendingText) { const f = pendingText; pendingText = null; f(); }
         break;
       case "latency": $("latServer").textContent = ev.ms + " ms"; break;
       case "usage": $("tokens").textContent = ev.total_tokens; break;
       case "tool_call": case "tool_result": onTool(ev); break;
       case "error": sys("⚠ " + ev.message); break;
-      case "reconnecting": stopPlayback(); agentBubble = null; userBubble = null; sys("↻ " + ev.message); break;
+      case "reconnecting": idleTools(); stopPlayback(); agentBubble = null; userBubble = null; sys("↻ " + ev.message); break;
       case "resumed": sys("Reconnected. Conversation and pending drafts kept."); break;
-      case "closed": break;
+      case "closed": idleTools(); break;
     }
   }
 

@@ -280,7 +280,7 @@ def test_websocket_voice_loop(fresh_store, monkeypatch):
             if ev["type"] == "turn_complete" and "interrupted" in events:
                 break
     assert "ready" in events and "tool_call" in events and "tool_result" in events and "interrupted" in events
-    assert "latency" in events
+    assert "latency" in events and "focus" in events
     assert audio >= 2
     assert fake.session.tool_responses and fake.session.tool_responses[0][0].response["asset_id"] == "KL2-IDF-01"
 
@@ -451,7 +451,7 @@ def test_memory_survives_a_new_session(fresh_store, monkeypatch):
         ready, _ = _until(ws, "ready")
         assert ready["remembered"] is True
         hist, _ = _until(ws, "history")
-        assert any("Kiln ID fan vibration high" in t for _, t in hist["lines"])
+        assert any("Kiln ID fan vibration high" in l[1] for l in hist["lines"])
     opener = client.used[1][0].client_content[0]
     assert "spoke with you" in opener and "Kiln ID fan vibration high" in opener
     # "New conversation" clears it
@@ -588,3 +588,69 @@ def test_recent_field_report_about_the_machine_keeps_a_slot(monkeypatch):
     monkeypatch.setattr(knowledge.time, "time", lambda: _time.mktime((2027, 6, 1, 12, 0, 0, 0, 0, -1)))
     later = [h["source"] for h in knowledge.local_search(q, "KL2-IDF-01", k=3, use_embeddings=False)]
     assert "CHAT-MECH-L2-2026-11" not in later, later
+
+
+def test_new_conversation_keeps_the_old_one_to_read_or_continue(fresh_store, monkeypatch):
+    client = _client_for([ScriptSession(), ScriptSession(), ScriptSession()])
+    _patch(monkeypatch, client)
+    who = {"device": "test-device-hist"}
+    hello = json.dumps({"type": "hello", **who, "mode": "vad"})
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(hello)
+        _until(ws, "turn_complete")
+        ws.send_text(json.dumps({"type": "text", "text": "Cooler fan damper stuck"}))
+        _until(ws, "turn_complete")
+    # Shown on page load, before any session is opened
+    h = fresh_store.post("/api/conversations", json=who).json()
+    assert h["active"] and h["current"]["title"] == "Cooler fan damper stuck"
+    first = h["active"]
+    # New conversation: nothing active, but the old one is still listed
+    fresh_store.post("/api/memory/forget", json=who)
+    h = fresh_store.post("/api/conversations", json=who).json()
+    assert h["active"] is None and [it["id"] for it in h["items"]] == [first]
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(hello)
+        ready, _ = _until(ws, "ready")
+        assert ready["remembered"] is False and ready["conversation"]["id"] != first
+        _until(ws, "turn_complete")
+        ws.send_text(json.dumps({"type": "text", "text": "Lube pump pressure low"}))
+        _until(ws, "turn_complete")
+    h = fresh_store.post("/api/conversations", json=who).json()
+    assert len(h["items"]) == 2 and h["active"] != first
+    # Another browser cannot read it
+    assert fresh_store.post("/api/conversations/get", json={"device": "someone-else-1", "id": first}).status_code == 404
+    # Continue the first one: the next session gets its transcript and context
+    r = fresh_store.post("/api/conversations/resume", json=who | {"id": first}).json()
+    assert any("Cooler fan damper stuck" in l[1] for l in r["lines"])
+    with fresh_store.websocket_connect("/ws") as ws:
+        ws.send_text(hello)
+        hist, _ = _until(ws, "history")
+        assert hist["id"] == first
+    assert "Cooler fan damper stuck" in client.used[2][0].client_content[0]
+    # Delete
+    assert fresh_store.post("/api/conversations/delete", json=who | {"id": first}).json()["ok"]
+    h = fresh_store.post("/api/conversations", json=who).json()
+    assert first not in [it["id"] for it in h["items"]] and h["active"] is None
+
+
+def test_memory_saved_before_history_is_kept():
+    from app import memory
+    from app.store import get_store
+    get_store().put("memory", "d_old-browser-1", {"lines": [["user", "Kiln fan hot"], ["agent", "Checking."]],
+                                                 "asset": None, "records": [], "drafts": {}, "updated": __import__("time").time()})
+    mem = memory.load("d:old-browser-1")
+    assert mem["lines"][0][:2] == ["user", "Kiln fan hot"]
+    assert memory.history("d:old-browser-1")["items"][0]["title"] == "Kiln fan hot"
+
+
+def test_focus_follows_the_machine_being_discussed():
+    from app import memory
+    mem = memory.empty()
+    a = live.focus_of({"asset": "raw mill fan"}, {"query": "x", "results": []})
+    assert a["id"] == "RM2-BHF-01"
+    assert memory.note_focus(mem, a["id"], a["name"]) is None
+    assert memory.note_focus(mem, a["id"], a["name"]) is False  # same machine: no new marker
+    prev = memory.note_focus(mem, "KL2-IDF-01", "Kiln-2 ID fan")
+    assert prev["id"] == "RM2-BHF-01" and mem["assets"] == ["RM2-BHF-01", "KL2-IDF-01"]
+    assert [l[0] for l in mem["lines"]] == ["focus", "focus"]
+    assert live.focus_of({"asset": "kiln fan"}, {"error": "x"}) is None

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YantraMitra · voice maintenance co-pilot</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
 <header>
@@ -20,9 +20,10 @@
 <main>
   <section class="left">
     <div class="card asset" id="assetCard">
+      <div class="focuslabel" id="assetLabel">Agent focus</div>
       <div class="row"><b id="assetName">Kiln-2 ID fan</b><span class="pill bad" id="assetAlarm">loading…</span></div>
       <div class="metrics" id="assetMetrics"></div>
-      <small class="muted">Live readings from the plant historian (simulated for the demo)</small>
+      <small class="muted">Live readings from the plant historian (simulated for the demo) <a href="#" id="backToFocus" class="hidden">· back to agent focus</a></small>
     </div>
 
     <div class="card talk">
@@ -42,23 +43,53 @@
         <li>"Kiln ID fan lo vibration ekkuva undi, last time em chesaru?"</li>
         <li>"Bearing stock hai? Work order bana do."</li>
         <li>Interrupt it mid-answer: "Ruko, pehle temperature batao."</li>
+        <li>Switch machines: "Ab cooler fan 3 ka status batao."</li>
         <li>"Permit kooda pampinchu" (send a permit request)</li>
       </ul>
     </div>
   </section>
 
   <section class="mid card">
-    <div class="row"><b>Conversation</b><span><small class="muted" id="modelName"></small> <a href="#" id="newChat" class="newchat">New conversation</a></span></div>
-    <div id="convo" class="convo"></div>
+    <div class="row convhead">
+      <div class="convtitle"><b>Conversation</b><small class="muted" id="convTitle"></small></div>
+      <span class="convbtns">
+        <small class="muted" id="modelName"></small>
+        <button type="button" id="historyBtn" class="linkbtn">History <span id="historyCount" class="count hidden"></span></button>
+        <button type="button" id="newChat" class="linkbtn">New conversation</button>
+      </span>
+    </div>
+    <div id="trail" class="trail hidden" aria-label="Machines in this conversation"></div>
+    <div id="convo" class="convo" aria-live="polite"></div>
     <div id="confirmBox" class="confirm hidden"></div>
+
+    <div id="historyPanel" class="historypanel hidden" role="dialog" aria-label="Past conversations">
+      <div class="row"><b id="historyHead">Past conversations</b><button type="button" id="historyClose" class="linkbtn">Close ✕</button></div>
+      <small class="muted" id="historyNote"></small>
+      <div id="historyList" class="historylist"></div>
+      <div id="historyView" class="historyview hidden">
+        <div class="row"><button type="button" id="historyBack" class="linkbtn">← All conversations</button>
+          <span><button type="button" id="historyDelete" class="linkbtn danger">Delete</button>
+          <button type="button" id="historyResume" class="primary">Continue this conversation</button></span></div>
+        <div id="historyMeta" class="historymeta"></div>
+        <div id="historyConvo" class="convo small"></div>
+      </div>
+    </div>
   </section>
 
   <section class="right">
+    <div class="card plant">
+      <div class="row"><b>Plant <span class="muted" id="plantCount"></span></b><span class="pill" id="plantSummary"></span></div>
+      <div id="plantList" class="plantlist" role="list"></div>
+      <small class="muted">The highlighted machine is the one the agent is working on. Tap any machine to see its readings.</small>
+    </div>
+
+    <div class="card"><div class="row"><b>Agent tools <span class="muted" id="toolCount"></span></b><small class="muted">lit = running</small></div>
+      <div id="toolChips" class="toolchips"></div></div>
     <div class="card"><b>Sources used</b><div id="sources" class="sources"><small class="muted">Manual pages, SOPs and past work orders appear here.</small></div></div>
     <div class="card"><b>Agent actions</b><div id="toolLog" class="toollog"></div></div>
   </section>
 </main>
-<footer>Prototype for Build with Google Gemini (PS 01). Plant data is synthetic. Sessions are limited to 5 minutes; the conversation is remembered for this shift (12 hours) on this browser, or on any device when signed in. <a href="/privacy">Privacy</a></footer>
-<script src="/static/app.js"></script>
+<footer>Prototype for Build with Google Gemini (PS 01). Plant data is synthetic. Sessions are limited to 5 minutes; the current conversation is picked up again for this shift (12 hours), and past conversations stay in History for 30 days, on this browser or on any device when signed in. <a href="/privacy">Privacy</a></footer>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>
